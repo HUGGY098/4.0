@@ -62,7 +62,14 @@ async function secureCanvasRequest(baseUrl, token, apiPath) {
       method:"GET",
       servername:target.hostname,
       headers:{Authorization:`Bearer ${token}`,Accept:"application/json"},
-      lookup:(_hostname,_options,callback)=>callback(null,address,net.isIP(address)),
+      lookup:(_hostname,options,callback)=>{
+        const family=net.isIP(address);
+        if (options && typeof options==="object" && options.all) {
+          callback(null,[{address,family}]);
+        } else {
+          callback(null,address,family);
+        }
+      },
       timeout:12000,
     },res=>{
       if (res.statusCode>=300 && res.statusCode<400) { res.resume(); reject(new Error("Canvas redirects are not supported. Enter the final Canvas URL.")); return; }
