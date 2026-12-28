@@ -34,7 +34,9 @@ function decrypt(value) {
 }
 function normalizeCanvasUrl(input) {
   let url;
-  try { url=new URL(String(input||"").trim()); } catch { throw new Error("Enter a valid Canvas website URL."); }
+  const raw=String(input||"").trim();
+  const withProtocol=/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)?raw:`https://${raw}`;
+  try { url=new URL(withProtocol); } catch { throw new Error("Enter a valid Canvas website URL, such as fisd.instructure.com."); }
   if (url.protocol!=="https:" || url.username || url.password || url.port || url.search || url.hash ||
       url.pathname!=="/" || url.hostname==="localhost" || net.isIP(url.hostname) || !url.hostname.includes(".")) {
     throw new Error("Use your institution's HTTPS Canvas website address, without a page path.");
