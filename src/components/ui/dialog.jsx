@@ -9,7 +9,7 @@ export function DialogContent({ children, ...props }) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
-        className="fixed inset-0 z-40 bg-black/40"
+        className="fixed inset-0 z-40 bg-transparent"
       />
 
       <DialogPrimitive.Content
