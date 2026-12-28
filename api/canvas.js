@@ -147,7 +147,17 @@ export default async function handler(req,res) {
       const url=normalizeCanvasUrl(req.body.canvasUrl);
       const token=String(req.body.token||"").trim();
       if(token.length<10||token.length>500) return res.status(400).json({error:"Enter a valid Canvas API token."});
-      await secureCanvasRequest(url,token,"/api/v1/users/self");
+      try {
+        await secureCanvasRequest(url,token,"/api/v1/users/self");
+      } catch (profileError) {
+        if (!String(profileError?.message||"").includes("403")) throw profileError;
+        try {
+          // Some Canvas installations restrict the profile endpoint while allowing course access.
+          await secureCanvasRequest(url,token,"/api/v1/courses?enrollment_state=active&per_page=1");
+        } catch (coursesError) {
+          throw new Error(`Canvas denied both the profile check and the course-access check. Profile check: ${profileError.message} Course check: ${coursesError.message}`);
+        }
+      }
       const {error}=await admin.from("canvas_connections").upsert({
         user_id:user.id,canvas_url:url,encrypted_token:encrypt(token),updated_at:new Date().toISOString()
       },{onConflict:"user_id"});
