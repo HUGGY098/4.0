@@ -77,7 +77,13 @@ async function secureCanvasRequest(baseUrl, token, apiPath) {
       res.setEncoding("utf8");
       res.on("data",chunk=>{size+=Buffer.byteLength(chunk);if(size>MAX_BODY){req.destroy(new Error("Canvas response was too large."));}else body+=chunk;});
       res.on("end",()=>{
-        if(res.statusCode<200||res.statusCode>=300){reject(new Error(res.statusCode===401||res.statusCode===403?"Canvas rejected this token. Check the token and permissions.":`Canvas returned status ${res.statusCode}.`));return;}
+        if(res.statusCode<200||res.statusCode>=300){
+          const status=res.statusCode;
+          if(status===401) reject(new Error("Canvas returned 401 Unauthorized. It did not accept the token. Check that the token belongs to this Canvas account and was copied correctly."));
+          else if(status===403) reject(new Error("Canvas returned 403 Forbidden. The token was recognized or the request reached Canvas, but access was denied. Your institution may restrict this API request or personal access tokens."));
+          else reject(new Error(`Canvas returned HTTP ${status}. The request reached Canvas, but it could not be completed.`));
+          return;
+        }
         try{resolve({data:JSON.parse(body),link:res.headers.link||""});}catch{reject(new Error("Canvas returned an unreadable response."));}
       });
     });
