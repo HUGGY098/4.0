@@ -12,9 +12,9 @@ const BLOCKED = new net.BlockList();
 [
   ["0.0.0.0",8],["10.0.0.0",8],["100.64.0.0",10],["127.0.0.0",8],
   ["169.254.0.0",16],["172.16.0.0",12],["192.0.0.0",24],["192.168.0.0",16],
-  ["198.18.0.0",15],["224.0.0.0",4],["240.0.0.0",4],
+  ["198.18.0.0",15],["198.51.100.0",24],["203.0.113.0",24],["224.0.0.0",4],["240.0.0.0",4],
 ].forEach(([ip,prefix])=>BLOCKED.addSubnet(ip,prefix,"ipv4"));
-[["::",128],["::1",128],["fc00::",7],["fe80::",10],["ff00::",8]].forEach(([ip,prefix])=>BLOCKED.addSubnet(ip,prefix,"ipv6"));
+[["::",128],["::1",128],["100::",64],["2001:db8::",32],["fc00::",7],["fe80::",10],["ff00::",8]].forEach(([ip,prefix])=>BLOCKED.addSubnet(ip,prefix,"ipv6"));
 
 function encryptionKey() {
   const key = process.env.CANVAS_ENCRYPTION_KEY || "";
@@ -36,7 +36,7 @@ function normalizeCanvasUrl(input) {
   let url;
   try { url=new URL(String(input||"").trim()); } catch { throw new Error("Enter a valid Canvas website URL."); }
   if (url.protocol!=="https:" || url.username || url.password || url.port || url.search || url.hash ||
-      url.pathname!=="/" || url.hostname==="localhost" || !url.hostname.includes(".")) {
+      url.pathname!=="/" || url.hostname==="localhost" || net.isIP(url.hostname) || !url.hostname.includes(".")) {
     throw new Error("Use your institution's HTTPS Canvas website address, without a page path.");
   }
   url.hostname=url.hostname.toLowerCase();
@@ -44,7 +44,8 @@ function normalizeCanvasUrl(input) {
 }
 function isBlocked(address) {
   const family=net.isIP(address);
-  return !family || BLOCKED.check(address,family===4?"ipv4":"ipv6");
+  if (!family || address.toLowerCase().startsWith("::ffff:")) return true;
+  return BLOCKED.check(address,family===4?"ipv4":"ipv6");
 }
 async function secureCanvasRequest(baseUrl, token, apiPath) {
   const target=new URL(apiPath,baseUrl);
@@ -156,16 +157,17 @@ export default async function handler(req,res) {
           const event={
             user_id:user.id,title:String(assignment.name||"Canvas assignment").slice(0,500),
             type:"assignment",course:String(course.name||"").slice(0,250),
-            start_time:null,due_time:due.toISOString(),end_time:null,status:assignment.submission?.workflow_state==="graded"?"completed":"pending",
+            start_time:null,due_time:due.toISOString(),end_time:null,
             importance_score:5,source:"canvas"
           };
           let eventId=existing?.event_id;
           if(eventId) {
+            // Preserve the student's completion status when refreshing Canvas metadata.
             const {error}=await admin.from("events").update(event).eq("id",eventId).eq("user_id",user.id);
             if(error) throw error;
             updated++;
           } else {
-            const {data,error}=await admin.from("events").insert(event).select("id").single();
+            const {data,error}=await admin.from("events").insert({...event,status:"pending"}).select("id").single();
             if(error) throw error;
             eventId=data.id; imported++;
           }
