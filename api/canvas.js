@@ -79,9 +79,18 @@ async function secureCanvasRequest(baseUrl, token, apiPath) {
       res.on("end",()=>{
         if(res.statusCode<200||res.statusCode>=300){
           const status=res.statusCode;
-          if(status===401) reject(new Error("Canvas returned 401 Unauthorized. It did not accept the token. Check that the token belongs to this Canvas account and was copied correctly."));
-          else if(status===403) reject(new Error("Canvas returned 403 Forbidden. The token was recognized or the request reached Canvas, but access was denied. Your institution may restrict this API request or personal access tokens."));
-          else reject(new Error(`Canvas returned HTTP ${status}. The request reached Canvas, but it could not be completed.`));
+          let detail="";
+          try {
+            const parsed=JSON.parse(body);
+            const raw=Array.isArray(parsed.errors)
+              ? parsed.errors.map(item=>typeof item==="string"?item:item?.message||item?.message_with_link||"").filter(Boolean).join("; ")
+              : (typeof parsed.message==="string"?parsed.message:"");
+            detail=String(raw).replaceAll(token,"[redacted]").replace(/[\\r\\n\\t]+/g," ").slice(0,400).trim();
+          } catch {}
+          const suffix=detail?` Canvas says: ${detail}`:" Canvas did not provide a readable explanation.";
+          if(status===401) reject(new Error(`Canvas returned 401 Unauthorized. It did not accept the token.${suffix}`));
+          else if(status===403) reject(new Error(`Canvas returned 403 Forbidden. Canvas denied this API request.${suffix}`));
+          else reject(new Error(`Canvas returned HTTP ${status}.${suffix}`));
           return;
         }
         try{resolve({data:JSON.parse(body),link:res.headers.link||""});}catch{reject(new Error("Canvas returned an unreadable response."));}
