@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Clock3, Copy, ExternalLink, Loader2, RefreshCw, ShieldAlert, Users, X } from "lucide-react";
+import { Check, Clock3, Copy, ExternalLink, RefreshCw, ShieldAlert, Users, X } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
 async function callApi(payload) {
