@@ -99,3 +99,28 @@ test("keeps unpublished assessments distinct from active calendar work", () => {
   assert.equal(result.item.kind, "assessment");
   assert.equal(result.item.published, false);
 });
+
+test("extracts homework from a labelled weekly-agenda table and keeps its day", () => {
+  const row = { querySelectorAll: () => [dayCell, homeworkCell, contentCell] };
+  const dayCell = { closest: () => row };
+  const homeworkCell = { closest: () => row };
+  const contentCell = {
+    textContent: "Book Club Part 4 — due BOC Friday",
+    querySelectorAll: () => [],
+    closest: () => null
+  };
+  const dayHeading = { textContent: "Thursday", closest: () => dayCell };
+  const homeworkHeading = { textContent: "Homework", closest: () => homeworkCell };
+  const document = {
+    querySelector: () => null,
+    querySelectorAll: selector => selector.startsWith("h1,")
+      ? [dayHeading, homeworkHeading]
+      : []
+  };
+  const result = readCanvasLearningContent(document, "https://school.instructure.com/courses/42");
+  assert.equal(result.tasks.length, 1);
+  assert.equal(result.tasks[0].title, "Book Club Part 4 — due BOC Friday");
+  assert.equal(result.tasks[0].day, "Thursday");
+  assert.equal(result.tasks[0].dueAt, null);
+  assert.equal(result.tasks[0].dueText, "due BOC Friday");
+});
