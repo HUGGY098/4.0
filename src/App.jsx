@@ -10,6 +10,7 @@ import Schedule from "./pages/schedule";
 import Chat from "./pages/chat";
 import Memory from "./pages/memory";
 import CanvasSchool from "./pages/canvas";
+import CanvasLearning from "./pages/canvas-learning";
 import AdminSchools from "./pages/admin-schools";
 import AdminLogin from "./pages/admin-login";
 import AdminProtectedRoute from "./components/AdminProtectedRoute";
@@ -40,6 +41,7 @@ function AppRoutes() {
         <Route path="chat" element={<Chat />} />
         <Route path="memory" element={<Memory />} />
         <Route path="canvas" element={<CanvasSchool />} />
+        <Route path="learning" element={<CanvasLearning />} />
       </Route>
       <Route path="*" element={<PageNotFound />} />
     </Routes>
