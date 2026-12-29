@@ -22,6 +22,8 @@ export default function AdminSchools() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [revealed, setRevealed] = useState({});
+  const [credentials, setCredentials] = useState({});
+  const [identities, setIdentities] = useState({});
 
   async function refresh() {
     setLoading(true); setError("");
@@ -70,6 +72,34 @@ export default function AdminSchools() {
     finally { setBusyId(""); }
   }
 
+
+  async function saveCredentials(schoolId) {
+    const form = credentials[schoolId] || {};
+    setBusyId(schoolId); setError(""); setNotice("");
+    try {
+      await callApi({ action: "save_observer_credentials", schoolId, username: form.username || "", password: form.password || "" });
+      setCredentials(current => ({ ...current, [schoolId]: { username: "", password: "" } }));
+      setNotice("Observer credentials encrypted and saved for this school. They are not displayed again.");
+      await refresh();
+    } catch (err) { setError(err.message); }
+    finally { setBusyId(""); }
+  }
+
+  async function verifyIdentity(studentId) {
+    const form = identities[studentId] || {};
+    setBusyId(studentId); setError(""); setNotice("");
+    try {
+      await callApi({ action: "verify_student_identity", studentId, canvasUserId: form.canvasUserId, canvasDisplayName: form.canvasDisplayName });
+      setNotice("Canvas identity verified for this student and school.");
+      await refresh();
+    } catch (err) { setError(err.message); }
+    finally { setBusyId(""); }
+  }
+
+  function updateForm(setter, id, field, value) {
+    setter(current => ({ ...current, [id]: { ...(current[id] || {}), [field]: value } }));
+  }
+
   const pending = data.requests.filter(item => item.status === "pending");
   return (
     <main className="mx-auto w-full max-w-6xl px-5 py-10 md:px-8">
@@ -111,11 +141,20 @@ export default function AdminSchools() {
           {data.schools.map(school => (
             <div key={school.id} className="rounded-xl border border-border p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div><h3 className="font-semibold">{school.name}</h3><p className="text-xs text-muted-foreground">{school.canvas_domain || "Canvas domain not provided"} · {school.students.length} student records</p><p className="mt-1 text-xs">Status: <strong>{school.connection_status.replaceAll("_", " ")}</strong></p></div>
+                <div><h3 className="font-semibold">{school.name}</h3><p className="text-xs text-muted-foreground">{school.canvas_domain || "Canvas domain not provided"} · {school.students.length} student records</p><p className="mt-1 text-xs">Status: <strong>{school.connection_status.replaceAll("_", " ")}</strong></p><p className="mt-1 text-xs text-muted-foreground">Observer credentials: {school.observerConnection?.credential_status || "not configured"}</p></div>
                 <div className="flex flex-wrap gap-2">
                   <button disabled={!!busyId} onClick={() => setSchoolStatus(school.id, "active")} className="rounded-lg border border-border px-3 py-2 text-xs disabled:opacity-50">Set active</button>
                   <button disabled={!!busyId} onClick={() => setSchoolStatus(school.id, "paused")} className="rounded-lg border border-border px-3 py-2 text-xs disabled:opacity-50">Pause</button>
                 </div>
+              </div>
+              <div className="mt-4 rounded-xl border border-border bg-muted/20 p-4">
+                <h4 className="text-sm font-semibold">Observer account setup</h4>
+                <p className="mt-1 text-xs text-muted-foreground">For an authorized school administrator only. Enter the school's dedicated Observer account username and password. Never enter a personal student, teacher, or staff account. Credentials are encrypted on the server and cannot be viewed again.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <input aria-label="Observer username" autoComplete="off" value={credentials[school.id]?.username || ""} onChange={event => updateForm(setCredentials, school.id, "username", event.target.value)} placeholder="Observer username / email" className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                  <input aria-label="Observer password" type="password" autoComplete="new-password" value={credentials[school.id]?.password || ""} onChange={event => updateForm(setCredentials, school.id, "password", event.target.value)} placeholder="Observer password" className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                </div>
+                <button disabled={!!busyId || !credentials[school.id]?.username || !credentials[school.id]?.password} onClick={() => saveCredentials(school.id)} className="mt-3 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50">{busyId === school.id ? "Saving..." : "Encrypt and save credentials"}</button>
               </div>
               {school.students.length > 0 && <div className="mt-4 space-y-2">
                 {school.students.map(student => (
@@ -128,6 +167,19 @@ export default function AdminSchools() {
                       </div>
                     </div>
                     {revealed[student.id] && <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background p-2"><code className="break-all text-sm">{revealed[student.id]}</code><button onClick={() => copy(revealed[student.id])} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"><Copy className="size-3" /> Copy</button></div>}
+                    <div className="mt-3 rounded-lg border border-border bg-background p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-medium">Canvas identity: {student.identity_verified_at ? "Verified" : "Not verified"}</p>
+                        {student.canvas_user_id && <p className="text-xs text-muted-foreground">Canvas ID: {student.canvas_user_id} · {student.canvas_display_name}</p>}
+                      </div>
+                      {student.pairing_status === "paired" && <><p className="mt-1 text-xs text-muted-foreground">An authorized school administrator must compare the student's Canvas profile with the correct 4.0 account before saving this mapping.</p>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          <input inputMode="numeric" value={identities[student.id]?.canvasUserId ?? (student.canvas_user_id || "")} onChange={event => updateForm(setIdentities, student.id, "canvasUserId", event.target.value)} placeholder="Numeric Canvas user ID" className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                          <input value={identities[student.id]?.canvasDisplayName ?? (student.canvas_display_name || "")} onChange={event => updateForm(setIdentities, student.id, "canvasDisplayName", event.target.value)} placeholder="Name shown in Canvas" className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                        </div>
+                        <button disabled={!!busyId || !identities[student.id]?.canvasUserId || !identities[student.id]?.canvasDisplayName} onClick={() => verifyIdentity(student.id)} className="mt-2 rounded-lg border border-border px-3 py-2 text-xs disabled:opacity-50">Verify Canvas identity</button>
+                      </>}
+                    </div>
                   </div>
                 ))}
               </div>}

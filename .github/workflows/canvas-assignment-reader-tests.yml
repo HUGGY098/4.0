@@ -1,0 +1,31 @@
+name: Canvas assignment reader tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/canvas-observer/**"
+      - ".github/workflows/canvas-assignment-reader-tests.yml"
+  push:
+    branches:
+      - main
+      - feat/canvas-observer-ui-cleanup
+    paths:
+      - "scripts/canvas-observer/**"
+      - ".github/workflows/canvas-assignment-reader-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  parser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run assignment reader tests
+        run: node --test scripts/canvas-observer/assignment-reader.test.js

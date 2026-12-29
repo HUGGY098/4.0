@@ -108,7 +108,7 @@ export default function CanvasSchool() {
             ))}
           </div>
         )}
-        {paired && <div className="mt-4 flex items-center gap-2 text-sm text-emerald-600"><CheckCircle2 className="size-4" /> Your Observer pairing is marked complete.</div>}
+        {paired && <div className="mt-4 flex items-center gap-2 text-sm text-emerald-600"><CheckCircle2 className="size-4" /> Your Canvas Account has been linked. Assignments will be added daily to your calendar.</div>}
       </section>
 
       {!paired && pairing?.pairing_status !== "code_submitted" && (

@@ -1,6 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
 import crypto from "node:crypto";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const admin = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
@@ -30,6 +32,21 @@ function decrypt(value) {
   return Buffer.concat([decipher.update(Buffer.from(encrypted, "hex")), decipher.final()]).toString("utf8");
 }
 
+function credentialEncryptionKey() {
+  const value = process.env.OBSERVER_CREDENTIALS_ENCRYPTION_KEY || "";
+  if (!/^[a-f0-9]{64}$/i.test(value)) {
+    throw new Error("Per-school Observer credential encryption is not configured.");
+  }
+  return Buffer.from(value, "hex");
+}
+
+function encryptCredential(value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", credentialEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [iv.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.toString("hex")].join(":");
+}
+
 async function getUser(req) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -51,27 +68,30 @@ function cleanText(value, max = 180) {
 }
 
 async function adminOverview() {
-  const [requestsResult, schoolsResult, logsResult] = await Promise.all([
+  const [requestsResult, schoolsResult, logsResult, connectionsResult] = await Promise.all([
     admin.from("school_requests")
       .select("id,status,created_at,updated_at,student_message,schools(id,name,canvas_domain,connection_status),user_id")
       .order("created_at", { ascending: false }).limit(200),
     admin.from("schools").select("id,name,canvas_domain,connection_status,created_at,updated_at").order("name"),
-    admin.from("canvas_sync_logs").select("id,school_id,status,started_at,finished_at,students_checked,assignments_added,assignments_updated,message").order("created_at", { ascending: false }).limit(100)
+    admin.from("canvas_sync_logs").select("id,school_id,status,started_at,finished_at,students_checked,assignments_added,assignments_updated,message").order("created_at", { ascending: false }).limit(100),
+    admin.from("observer_connections").select("school_id,credential_status,last_verified_at")
   ]);
   if (requestsResult.error) throw requestsResult.error;
   if (schoolsResult.error) throw schoolsResult.error;
   if (logsResult.error) throw logsResult.error;
+  if (connectionsResult.error) throw connectionsResult.error;
 
   const { data: students, error: studentsError } = await admin
     .from("observer_students")
-    .select("id,school_id,user_id,pairing_status,paired_at,created_at,updated_at");
+    .select("id,school_id,user_id,pairing_status,paired_at,canvas_user_id,canvas_display_name,identity_verified_at,created_at,updated_at");
   if (studentsError) throw studentsError;
 
   return {
     requests: requestsResult.data || [],
     schools: (schoolsResult.data || []).map(school => ({
       ...school,
-      students: (students || []).filter(student => student.school_id === school.id)
+      students: (students || []).filter(student => student.school_id === school.id),
+      observerConnection: (connectionsResult.data || []).find(connection => connection.school_id === school.id) || null
     })),
     syncLogs: logsResult.data || []
   };
@@ -186,9 +206,9 @@ export default async function handler(req, res) {
       if (error) throw error;
       const { data: pairing, error: pairingError } = await admin.from("observer_students")
         .select("pairing_status,paired_at,schools(name,connection_status)")
-        .eq("user_id", user.id).maybeSingle();
+        .eq("user_id", user.id).order("created_at", { ascending: false });
       if (pairingError) throw pairingError;
-      return res.status(200).json({ requests: data || [], pairing });
+      return res.status(200).json({ requests: data || [], pairings: pairing || [], pairing: (pairing || [])[0] || null });
     }
 
     if (action === "submit_pairing_code") {
@@ -207,12 +227,59 @@ export default async function handler(req, res) {
       const { error } = await admin.from("observer_students").upsert({
         school_id: schoolId, user_id: user.id, encrypted_pairing_code: encrypt(pairingCode),
         pairing_status: "code_submitted", updated_at: new Date().toISOString()
-      }, { onConflict: "user_id" });
+      }, { onConflict: "school_id,user_id" });
       if (error) throw error;
       return res.status(200).json({ submitted: true, message: "Your pairing code was securely submitted for school setup." });
     }
 
     if (!isAdmin(user)) return res.status(403).json({ error: "Admin access is required." });
+
+    if (action === "save_observer_credentials") {
+      const schoolId = cleanText(body.schoolId, 36);
+      const username = cleanText(body.username, 254);
+      const password = String(body.password || "");
+      if (!UUID.test(schoolId)) return res.status(400).json({ error: "A valid school is required." });
+      if (!username || username.length > 254 || !password || password.length > 1024) {
+        return res.status(400).json({ error: "Enter the Observer username and password." });
+      }
+      const { data: school, error: schoolError } = await admin.from("schools")
+        .select("id,connection_status").eq("id", schoolId).maybeSingle();
+      if (schoolError) throw schoolError;
+      if (!school || school.connection_status === "rejected") return res.status(404).json({ error: "School not found or not eligible for setup." });
+      const payload = {
+        school_id: schoolId,
+        encrypted_username: encryptCredential(username),
+        encrypted_password: encryptCredential(password),
+        credential_status: "stored",
+        last_error_code: null,
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await admin.from("observer_connections").upsert(payload, { onConflict: "school_id" });
+      if (error) throw error;
+      return res.status(200).json({ saved: true, credentialStatus: "stored" });
+    }
+
+    if (action === "verify_student_identity") {
+      const studentId = cleanText(body.studentId, 36);
+      const canvasUserId = Number(body.canvasUserId);
+      const displayName = cleanText(body.canvasDisplayName, 180);
+      if (!UUID.test(studentId) || !Number.isSafeInteger(canvasUserId) || canvasUserId <= 0 || !displayName) {
+        return res.status(400).json({ error: "Enter the numeric Canvas user ID and the student's displayed name." });
+      }
+      const { data: student, error: studentError } = await admin.from("observer_students")
+        .select("id,school_id,pairing_status").eq("id", studentId).maybeSingle();
+      if (studentError) throw studentError;
+      if (!student || student.pairing_status !== "paired") return res.status(404).json({ error: "Only paired students can have their Canvas identity verified." });
+      const { error } = await admin.from("observer_students").update({
+        canvas_user_id: canvasUserId,
+        canvas_display_name: displayName,
+        identity_verified_at: new Date().toISOString(),
+        identity_verified_by: user.id,
+        updated_at: new Date().toISOString()
+      }).eq("id", studentId);
+      if (error) throw error;
+      return res.status(200).json({ verified: true });
+    }
 
     if (action === "admin_overview") {
       return res.status(200).json(await adminOverview());

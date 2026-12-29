@@ -25,6 +25,7 @@ Add these variables:
 - `ADMIN_EMAILS`: comma-separated email addresses of pre-registered Supabase Auth accounts allowed to use `/admin/schools`.
 - `ADMIN_USER_IDS`: optional comma-separated Supabase Auth user UUIDs allowed to use `/admin/schools`. Either allowlist can be used; the server checks both.
 - `OBSERVER_PAIRING_ENCRYPTION_KEY`: a dedicated 32-byte key encoded as 64 hexadecimal characters. Generate locally with `openssl rand -hex 32`.
+- `OBSERVER_CREDENTIALS_ENCRYPTION_KEY`: a separate dedicated 32-byte key encoded as 64 hexadecimal characters for each school’s Observer username/password encryption. Generate locally with `openssl rand -hex 32`. Never reuse the pairing-code or Canvas API-token key.
 - `CRON_SECRET`: a long random secret used to authenticate the scheduled daily job. Generate locally with `openssl rand -hex 32`.
 - `OBSERVER_WORKER_SECRET`: a separate long random secret required by `/api/canvas-observer-ingest`. Generate locally with `openssl rand -hex 32`. Keep it only in the future worker's secret store and Vercel; never put it in frontend code.
 
@@ -43,6 +44,20 @@ To authorize an existing account, add its email to `ADMIN_EMAILS` (or its Supaba
 7. The administrator can mark a school active or paused.
 
 Pairing codes are sensitive. Reveal them only when completing the approved pairing, and do not copy them into logs, issues, or chat.
+
+## Multi-school security foundation
+
+The migration `202612290001_multi_school_observer_foundation.sql` adds:
+
+- A separate `observer_connections` record for each school. Observer usernames and passwords are stored only as AES-256-GCM ciphertext by server-side code; the dashboard overview never returns the encrypted fields.
+- School-scoped Canvas identity fields on `observer_students`: numeric Canvas user ID, displayed name, verification timestamp, and the administrator who verified the mapping.
+- A school-scoped uniqueness rule for Canvas user IDs and student membership. This allows one 4.0 account to have a separate Observer relationship at more than one school without mixing school records.
+
+The server action `save_observer_credentials` is restricted to the server-side administrator allowlist and encrypts credentials before storage. The dedicated key `OBSERVER_CREDENTIALS_ENCRYPTION_KEY` must be configured before that action can be used. Do not send credentials through chat, email, or issue comments. The admin dashboard now includes a credential-entry form and Canvas identity verification fields. Credential status only is returned to the dashboard; encrypted username/password values are never returned. Access is still limited by the global `ADMIN_USER_IDS` / `ADMIN_EMAILS` allowlist. School-scoped school-administrator roles are not implemented yet, so do not give global admin access to school representatives as a workaround. Only trusted 4.0 operators should use this interim credential-entry screen until delegated school-admin roles are added.
+
+The server action `verify_student_identity` records a Canvas numeric user ID and displayed name for a paired student. The admin dashboard provides fields to record that mapping after an authorized school administrator checks the student profile against the correct 4.0 account. Assignment ingestion now rejects data unless the worker supplies that exact Canvas user ID and the mapping has been verified for the same school. Display names alone are not treated as unique identifiers.
+
+Run both SQL migrations in timestamp order in Supabase before deploying this branch. Existing paired student records will need identity verification before they can import assignments.
 
 ## Daily scheduler status
 
