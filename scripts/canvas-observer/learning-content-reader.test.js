@@ -124,3 +124,11 @@ test("extracts homework from a labelled weekly-agenda table and keeps its day", 
   assert.equal(result.tasks[0].dueAt, null);
   assert.equal(result.tasks[0].dueText, "due BOC Friday");
 });
+
+test("strips query strings and fragments from stored Canvas resource URLs", () => {
+  const parsed = parseCanvasResourceUrl(
+    "/courses/42/assignments/9001?download=1&temporary_key=example#details",
+    "https://school.instructure.com/courses/42"
+  );
+  assert.equal(parsed.url, "https://school.instructure.com/courses/42/assignments/9001");
+});
