@@ -12,6 +12,13 @@ export function parseCanvasAssignmentUrl(href, baseUrl) {
   } catch {
     return null;
   }
+  let base;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  if (url.origin !== base.origin) return null;
   const match = url.pathname.match(ASSIGNMENT_PATH);
   if (!match) return null;
   return {
