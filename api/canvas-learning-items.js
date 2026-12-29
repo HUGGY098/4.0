@@ -152,7 +152,7 @@ export default async function handler(req, res) {
     let calendarEventsCreated = 0;
     let calendarEventsUpdated = 0;
     for (const item of data || []) {
-      if (!["assignment", "assessment", "task"].includes(item.kind) || !item.due_at || item.published === false) continue;
+      if (!["assignment", "assessment", "task"].includes(item.kind) || item.published === false) continue;
       const eventPayload = {
         user_id: user.id,
         title: item.title,
