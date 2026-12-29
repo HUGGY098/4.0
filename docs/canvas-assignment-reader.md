@@ -39,13 +39,24 @@ node --test scripts/canvas-observer/learning-content-reader.test.js
 
 GitHub Actions runs both test files for changes under `scripts/canvas-observer/`.
 
+## 4.0 storage and UI
+
+The migration sequence for the learning hub is:
+
+1. `202612290002_canvas_learning_items.sql` creates user-scoped persistent records for all five kinds.
+2. `202612290003_canvas_learning_event_links.sql` adds the optional link to a 4.0 schedule event.
+
+Apply these after the existing school onboarding and multi-school foundation migrations. The API route `/api/canvas-learning-items` requires a signed-in 4.0 user and always scopes reads/writes to that authenticated user. It does not accept a client-supplied `user_id`. When a record is an explicitly dated, published assignment, assessment, or homework task, it creates or updates a linked 4.0 schedule event. Study topics and class activities remain in the learning hub rather than becoming calendar deadlines.
+
+The `/learning` page displays saved content and offers a local HTML import preview. The selected HTML file is parsed in the browser; the raw page HTML is not sent to the server. The user supplies the clean HTTPS Canvas course/page URL so same-origin Canvas resource links can be recognized. Only extracted structured items are submitted to the authenticated API.
+
 ## Current limitations
 
 - The parser processes a DOM document supplied by an already-authorized caller. It does not navigate, click, sign in, switch observed students, or collect credentials.
-- The new learning-content reader is not connected to the production import endpoint or the 4.0 UI yet.
+- The local HTML import preview and authenticated storage API are connected to the learning hub; there is still no unattended Canvas worker or scheduled live sync.
 - There is no active Canvas browser worker and no real daily assignment sync. The existing scheduled endpoint remains a placeholder.
-- The current import receiver handles Canvas assignments only; study topics, agenda tasks, and assessments need a reviewed storage/API integration before they appear in the app.
-- The parser has not been validated against every Canvas theme or the full set of teacher page layouts.
+- The existing Observer worker ingest endpoint still handles Canvas assignments only. The new learning-content API is a separate authenticated user-import path.
+- The parser has not been validated against every Canvas theme or the full set of teacher page layouts. Table-based weekly agenda parsing is a conservative first pass.
 
 ## Production requirements
 
