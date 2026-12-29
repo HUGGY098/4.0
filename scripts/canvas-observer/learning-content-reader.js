@@ -22,6 +22,8 @@ export function parseCanvasResourceUrl(href, baseUrl) {
   if (!href) return null;
   const url = sameOriginUrl(href, baseUrl);
   if (!url) return null;
+  url.search = "";
+  url.hash = "";
   const match = url.pathname.match(RESOURCE_PATH);
   if (!match) return null;
   return {
@@ -193,7 +195,7 @@ export function readCanvasLearningContent(document, pageUrl, context = {}) {
       courseName,
       dueAt: explicitDueDate(link),
       published: row?.getAttribute?.("data-published") === "false" ? false : null,
-      sourceText: text(row?.textContent || title, 1000),
+      sourceText: title,
       url: parsed?.url || sameOriginUrl(link.getAttribute("href"), pageUrl)?.toString()
     }, common);
     if (item.valid) (kind === "assessment" ? assessments : assignments).push(item.item);
