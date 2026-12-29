@@ -90,7 +90,7 @@ function explicitDueDate(node) {
 }
 
 function explicitDueText(value) {
-  const match = text(value, 1000).match(/\\b(?:due|by)\\s+(?:BOC\\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\b[^,.;]*/i);
+  const match = text(value, 1000).match(/\b(?:due|by)\s+(?:BOC\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^,.;]*/i);
   return match ? text(match[0], 250) : null;
 }
 
