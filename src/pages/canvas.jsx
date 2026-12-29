@@ -22,6 +22,7 @@ export default function CanvasSchool() {
   const [canvasDomain, setCanvasDomain] = useState("");
   const [message, setMessage] = useState("");
   const [pairingCode, setPairingCode] = useState("");
+  const [pairingConsent, setPairingConsent] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -64,6 +65,7 @@ export default function CanvasSchool() {
       const result = await callApi({ action: "submit_pairing_code", schoolId: approved.schools.id, pairingCode });
       setNotice(result.message);
       setPairingCode("");
+      setPairingConsent(false);
       await refresh();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
@@ -112,8 +114,12 @@ export default function CanvasSchool() {
           <p className="mt-1 text-sm text-muted-foreground">Generate an Observer pairing code in Canvas, then enter it here. Only submit it after your school's request has been approved.</p>
           <label className="mt-4 block text-sm font-medium" htmlFor="pairing-code">Canvas pairing code</label>
           <input id="pairing-code" autoComplete="off" value={pairingCode} onChange={event => setPairingCode(event.target.value)} className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5" placeholder="Enter pairing code" required maxLength={100} />
-          <p className="mt-2 text-xs text-muted-foreground">The code is encrypted while stored and is only revealed to the authorized 4.0 administrator for pairing. It is cleared after pairing is confirmed.</p>
-          <button disabled={busy || !pairingCode.trim()} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
+          <p className="mt-2 text-xs text-muted-foreground">The code is encrypted while stored and is only revealed to the authorized 4.0 administrator for pairing. It is cleared after pairing is confirmed. Only submit a code when you have permission from your school and are authorized to connect this Canvas account.</p>
+          <label className="mt-4 flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={pairingConsent} onChange={event => setPairingConsent(event.target.checked)} className="mt-1" required />
+            <span>I authorize 4.0's administrator to use this pairing code to connect my Canvas Observer access for assignment syncing.</span>
+          </label>
+          <button disabled={busy || !pairingCode.trim() || !pairingConsent} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
             {busy && <Loader2 className="size-4 animate-spin" />} Submit pairing code
           </button>
         </form>
