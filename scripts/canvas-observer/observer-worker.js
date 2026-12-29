@@ -118,10 +118,10 @@ async function canvasGet(context, domain, path) {
 
 async function extractAgendaItems(page, html, course) {
   if (!html) return [];
-  await page.setContent(html, { waitUntil: "domcontentloaded" });
-  return page.evaluate(({ courseId, courseName, baseUrl }) => {
+  return page.evaluate(({ html, courseId, courseName, baseUrl }) => {
+    const parsedDocument = new DOMParser().parseFromString(html, "text/html");
     const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 1000);
-    const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
+    const headings = [...parsedDocument.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
     const output = [];
     const dayPattern = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
     const groups = [
@@ -191,7 +191,8 @@ async function extractAgendaItems(page, html, course) {
   }, {
     courseId: course.id,
     courseName: course.name,
-    baseUrl: `https://${course.domain}/courses/${course.id}`
+    baseUrl: `https://${course.domain}/courses/${course.id}`,
+    html
   });
 }
 
