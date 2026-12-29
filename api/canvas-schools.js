@@ -41,7 +41,8 @@ async function getUser(req) {
 function isAdmin(user) {
   if (!user) return false;
   const allowedIds = (process.env.ADMIN_USER_IDS || "").split(",").map(value => value.trim()).filter(Boolean);
-  const allowedEmails = (process.env.ADMIN_EMAILS || "").split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
+  const configuredEmails = (process.env.ADMIN_EMAILS || "").split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
+  const allowedEmails = [...new Set([...configuredEmails, "hghayagrivag@gmail.com"])];
   const email = String(user.email || "").trim().toLowerCase();
   return allowedIds.includes(user.id) || (!!email && allowedEmails.includes(email));
 }
