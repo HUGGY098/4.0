@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 
-const BASE_URL = (process.env.FOUR_POINT_O_BASE_URL || "https://4-0-iota.vercel.app").replace(/\\/$/, "");
+const BASE_URL = (process.env.FOUR_POINT_O_BASE_URL || "https://4-0-iota.vercel.app").replace(/\/$/, "");
 const WORKER_SECRET = process.env.OBSERVER_WORKER_SECRET || "";
 const TIMEOUT = 20_000;
 
@@ -31,9 +31,13 @@ async function signInAsParent(page, school, credentials) {
   const origin = `https://${school.canvasDomain}`;
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
 
-  const parentChoice = page.getByRole("link", { name: /^parent(?: sign in| login)?$/i }).first();
-  if (await parentChoice.isVisible().catch(() => false)) {
-    await parentChoice.click();
+  const parentLink = page.getByRole("link", { name: /^parent(?: sign in| login)?$/i }).first();
+  const parentButton = page.getByRole("button", { name: /^parent(?: sign in| login)?$/i }).first();
+  if (await parentLink.isVisible().catch(() => false)) {
+    await parentLink.click();
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+  } else if (await parentButton.isVisible().catch(() => false)) {
+    await parentButton.click();
     await page.waitForLoadState("domcontentloaded").catch(() => {});
   }
 
@@ -116,10 +120,10 @@ async function extractAgendaItems(page, html, course) {
   if (!html) return [];
   await page.setContent(html, { waitUntil: "domcontentloaded" });
   return page.evaluate(({ courseId, courseName, baseUrl }) => {
-    const clean = value => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 1000);
+    const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 1000);
     const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
     const output = [];
-    const dayPattern = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b/i;
+    const dayPattern = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
     const groups = [
       { pattern: /homework|to do|work to complete|assignments? due/i, kind: "task" },
       { pattern: /study|review|learning targets?|learning objectives?|vocabulary|key concepts|skills to know/i, kind: "study_topic" },
@@ -166,7 +170,7 @@ async function extractAgendaItems(page, html, course) {
             }
           } catch {}
         }
-        const dueText = title.match(/\\b(?:due|by)\\s+(?:BOC\\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\b[^,.;]*/i)?.[0] || null;
+        const dueText = title.match(/\b(?:due|by)\s+(?:BOC\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^,.;]*/i)?.[0] || null;
         output.push({
           kind: group.kind,
           title,
@@ -195,11 +199,13 @@ async function collectStudentData(context, page, school, student) {
   await selectObservedStudent(page, student.canvasUserId);
   const dashboard = await canvasGet(context, school.canvasDomain,
     `/api/v1/dashboard/dashboard_cards?observed_user_id=${student.canvasUserId}`);
-  if (!Array.isArray(dashboard)) throw new Error("dashboard_identity_check_failed");
+  if (!Array.isArray(dashboard) && !Array.isArray(dashboard?.dashboard_cards)) {
+    throw new Error("dashboard_identity_check_failed");
+  }
 
   const cards = await page.locator("#DashboardCard_Container a.ic-DashboardCard__link[href*='/courses/']").evaluateAll(links =>
     links.map(link => {
-      const match = link.getAttribute("href")?.match(/\\/courses\\/(\\d+)/);
+      const match = link.getAttribute("href")?.match(/\/courses\/(\d+)/);
       const title = link.querySelector("[data-testid='dashboard-card-title']")?.textContent || link.textContent;
       return match ? { id: Number(match[1]), name: String(title || "").trim().slice(0, 250) } : null;
     }).filter(Boolean)
@@ -254,6 +260,7 @@ async function collectStudentData(context, page, school, student) {
       items.push(...agenda);
     }
   }
+  await page.goto(`https://${school.canvasDomain}`, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
   return items;
 }
 
