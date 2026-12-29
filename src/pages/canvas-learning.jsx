@@ -95,7 +95,7 @@ export default function CanvasLearning() {
     let parsedUrl;
     try { parsedUrl = new URL(courseUrl); }
     catch { return setError("Enter the Canvas page URL, starting with https://."); }
-    if (parsedUrl.protocol !== "https:" || !/\\/courses\\/\\d+/.test(parsedUrl.pathname) || parsedUrl.username || parsedUrl.password) {
+    if (parsedUrl.protocol !== "https:" || !/\/courses\/\d+/.test(parsedUrl.pathname) || parsedUrl.username || parsedUrl.password) {
       return setError("Use the HTTPS Canvas course or weekly-page URL, without sign-in details or query parameters.");
     }
     try {
