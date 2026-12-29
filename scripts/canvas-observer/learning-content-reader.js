@@ -107,7 +107,7 @@ function headingSection(heading) {
 
 function collectHeadingItems(document, matcher, kind, pageUrl, context) {
   const output = [];
-  const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")];
+  const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
   for (const heading of headings) {
     const headingText = text(heading.textContent, 160);
     if (!matcher.test(headingText)) continue;
@@ -145,7 +145,9 @@ export function readCanvasLearningContent(document, pageUrl, context = {}) {
 
   const courseHeading = document.querySelector("nav[aria-label='Breadcrumb'] [aria-current='page'], h1");
   const courseName = text(context.courseName || courseHeading?.textContent || "", 250);
-  const canvasCourseId = Number(context.canvasCourseId) || Number(new URL(pageUrl).pathname.match(/\/courses\/(\d+)/)?.[1]) || null;
+  let pageCourseId = null;
+  try { pageCourseId = Number(new URL(pageUrl).pathname.match(/\/courses\/(\d+)/)?.[1]) || null; } catch { /* invalid page URL is handled by same-origin checks */ }
+  const canvasCourseId = Number(context.canvasCourseId) || pageCourseId;
   const common = { courseName, canvasCourseId };
   const assignments = [];
   const assessments = [];
