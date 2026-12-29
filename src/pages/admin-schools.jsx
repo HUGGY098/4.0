@@ -36,6 +36,13 @@ export default function AdminSchools() {
     setBusyId(id); setError(""); setNotice("");
     try {
       await callApi({ action, requestId: id, studentId: id, ...extra });
+      if (action === "mark_student_paired") {
+        setRevealed(current => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+      }
       setNotice("Updated successfully.");
       await refresh();
     } catch (err) { setError(err.message); }
