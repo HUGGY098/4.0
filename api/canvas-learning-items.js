@@ -98,6 +98,8 @@ export default async function handler(req, res) {
         try {
           const parsed = new URL(String(raw.url));
           if (parsed.protocol === "https:" && school?.schools?.canvas_domain && parsed.hostname === school.schools.canvas_domain) {
+            parsed.search = "";
+            parsed.hash = "";
             sourceUrl = parsed.toString().slice(0, 1500);
           }
         } catch { /* discard malformed or untrusted source URL */ }
@@ -141,8 +143,9 @@ export default async function handler(req, res) {
     }
 
     if (!rows.length) return res.status(400).json({ error: "No valid learning items were provided." });
+    const uniqueRows = [...new Map(rows.map(row => [row.source_key, row])).values()];
     const { data, error } = await admin.from("canvas_learning_items")
-      .upsert(rows, { onConflict: "user_id,source_key" })
+      .upsert(uniqueRows, { onConflict: "user_id,source_key" })
       .select("id,event_id,kind,title,course_name,due_at,due_text,published,needs_review");
     if (error) throw error;
 
