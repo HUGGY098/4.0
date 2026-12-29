@@ -99,9 +99,17 @@ export default function Schedule() {
       if (error) throw error;
 
       setEvents(data || []);
-      const { data: learningData, error: learningError } = await supabase.from("canvas_learning_items").select("*").order("created_at", { ascending: false }).limit(500);
-      if (learningError) throw learningError;
-      setLearningItems(learningData || []);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        const learningResponse = await fetch("/api/canvas-learning-items", {
+          headers: { Authorization: "Bearer " + session.access_token }
+        });
+        const learningResult = await learningResponse.json();
+        if (!learningResponse.ok) throw new Error(learningResult.error || "Couldn't load Canvas study topics.");
+        setLearningItems(learningResult.items || []);
+      } else {
+        setLearningItems([]);
+      }
     } catch (error) {
       console.error("Failed loading events:", error);
       setPageError(error?.message || "Couldn't load your schedule.");
