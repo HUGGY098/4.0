@@ -27,9 +27,11 @@ function dateValue(value) {
 }
 
 function sourceKey(item) {
+  // Canvas course/resource IDs are only unique within a Canvas instance.
+  // Include the school scope so two schools cannot collide for one 4.0 user.
   const stable = item.canvasResourceId
-    ? [item.kind, item.canvasCourseId || "", item.canvasResourceId].join(":")
-    : [item.kind, item.canvasCourseId || "", item.dayLabel || "", item.section || "", item.title.toLowerCase()].join(":");
+    ? [item.schoolId || "manual", item.kind, item.canvasCourseId || "", item.canvasResourceId].join(":")
+    : [item.schoolId || "manual", item.kind, item.canvasCourseId || "", item.dayLabel || "", item.section || "", item.title.toLowerCase()].join(":");
   return crypto.createHash("sha256").update(stable).digest("hex");
 }
 
