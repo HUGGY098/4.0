@@ -8,7 +8,7 @@ const admin = createClient(
 );
 
 function encryptionKey() {
-  const value = process.env.CANVAS_ENCRYPTION_KEY || "";
+  const value = process.env.OBSERVER_PAIRING_ENCRYPTION_KEY || "";
   if (!/^[a-f0-9]{64}$/i.test(value)) {
     throw new Error("Secure pairing-code storage is not configured.");
   }
