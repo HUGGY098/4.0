@@ -22,13 +22,14 @@ Keep the existing `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
 Add these variables:
 
-- `ADMIN_USER_IDS`: comma-separated Supabase Auth user UUIDs allowed to use `/admin/schools`. Add your own user UUID.
+- `ADMIN_EMAILS`: comma-separated email addresses of pre-registered Supabase Auth accounts allowed to use `/admin/schools`.
+- `ADMIN_USER_IDS`: optional comma-separated Supabase Auth user UUIDs allowed to use `/admin/schools`. Either allowlist can be used; the server checks both.
 - `OBSERVER_PAIRING_ENCRYPTION_KEY`: a dedicated 32-byte key encoded as 64 hexadecimal characters. Generate locally with `openssl rand -hex 32`.
 - `CRON_SECRET`: a long random secret used to authenticate the scheduled daily job. Generate locally with `openssl rand -hex 32`.
 
 Do not reuse `CANVAS_ENCRYPTION_KEY`; the Observer pairing-code storage uses its own key. Do not put secret values in source control or chat. Redeploy after setting the variables.
 
-To find your user UUID, open Supabase Dashboard → Authentication → Users and copy the UUID for your own account. Put that UUID in `ADMIN_USER_IDS`.
+To authorize an existing account, add its email to `ADMIN_EMAILS` (or its Supabase Auth user UUID to `ADMIN_USER_IDS`) in Vercel. The account must already exist in Supabase Authentication → Users and must sign in with its existing credentials. Redeploy after changing environment variables. Do not add a public sign-up flow for administrators.
 
 ## Current workflow
 
@@ -53,6 +54,7 @@ Actual daily assignment syncing still requires a separately hosted, school-appro
 ## Routes
 
 - Student: `/canvas`
-- Administrator: `/admin/schools`
+- Administrator sign-in: `/admin/login`
+- Administrator dashboard: `/admin/schools`
 
-The admin route is protected server-side by `ADMIN_USER_IDS`; merely knowing the URL does not grant admin access.
+Opening `/admin/schools` checks the signed-in account against the server-side admin allowlist and redirects unauthorized users to `/admin/login`. The admin sign-in page has no account-creation option. The API independently verifies admin status for every privileged action; merely knowing the URL or signing into a normal student account does not grant admin access.
