@@ -98,9 +98,12 @@ export default async function handler(req, res) {
       }
 
       const normalizedName = schoolName.toLowerCase().replace(/\s+/g, " ");
-      const { data: school, error: schoolError } = await admin.from("schools").upsert({
-        name: schoolName, normalized_name: normalizedName, canvas_domain: canvasDomain || null
-      }, { onConflict: "normalized_name", ignoreDuplicates: false }).select("id,name,connection_status").single();
+      const schoolPayload = { name: schoolName, normalized_name: normalizedName };
+      if (canvasDomain) schoolPayload.canvas_domain = canvasDomain;
+      const { data: school, error: schoolError } = await admin.from("schools").upsert(
+        schoolPayload,
+        { onConflict: "normalized_name", ignoreDuplicates: false }
+      ).select("id,name,connection_status").single();
       if (schoolError) throw schoolError;
 
       const { data: existing, error: existingError } = await admin.from("school_requests")
