@@ -50,7 +50,7 @@ function cleanText(value, max = 180) {
 async function adminOverview() {
   const [requestsResult, schoolsResult, logsResult] = await Promise.all([
     admin.from("school_requests")
-      .select("id,status,created_at,updated_at,schools(id,name,canvas_domain,connection_status),user_id")
+      .select("id,status,created_at,updated_at,student_message,schools(id,name,canvas_domain,connection_status),user_id")
       .order("created_at", { ascending: false }).limit(200),
     admin.from("schools").select("id,name,canvas_domain,connection_status,created_at,updated_at").order("name"),
     admin.from("canvas_sync_logs").select("id,school_id,status,started_at,finished_at,students_checked,assignments_added,assignments_updated,message").order("created_at", { ascending: false }).limit(100)
@@ -98,13 +98,35 @@ export default async function handler(req, res) {
       }
 
       const normalizedName = schoolName.toLowerCase().replace(/\s+/g, " ");
-      const schoolPayload = { name: schoolName, normalized_name: normalizedName };
-      if (canvasDomain) schoolPayload.canvas_domain = canvasDomain;
-      const { data: school, error: schoolError } = await admin.from("schools").upsert(
-        schoolPayload,
-        { onConflict: "normalized_name", ignoreDuplicates: false }
-      ).select("id,name,connection_status").single();
-      if (schoolError) throw schoolError;
+      const { data: existingSchool, error: existingSchoolError } = await admin
+        .from("schools")
+        .select("id,name,connection_status")
+        .eq("normalized_name", normalizedName)
+        .maybeSingle();
+      if (existingSchoolError) throw existingSchoolError;
+
+      let school = existingSchool;
+      if (!school) {
+        const schoolPayload = { name: schoolName, normalized_name: normalizedName };
+        if (canvasDomain) schoolPayload.canvas_domain = canvasDomain;
+        const { data: createdSchool, error: createSchoolError } = await admin
+          .from("schools")
+          .insert(schoolPayload)
+          .select("id,name,connection_status")
+          .single();
+        if (createSchoolError && createSchoolError.code !== "23505") throw createSchoolError;
+        if (createdSchool) {
+          school = createdSchool;
+        } else {
+          const { data: racedSchool, error: racedSchoolError } = await admin
+            .from("schools")
+            .select("id,name,connection_status")
+            .eq("normalized_name", normalizedName)
+            .single();
+          if (racedSchoolError) throw racedSchoolError;
+          school = racedSchool;
+        }
+      }
 
       const { data: existing, error: existingError } = await admin.from("school_requests")
         .select("id,status").eq("school_id", school.id).eq("user_id", user.id).maybeSingle();
