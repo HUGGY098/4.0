@@ -213,6 +213,24 @@ export default function Home() {
 
 
         <Panel
+          title="Canvas"
+          to="/canvas"
+          action="Connect school"
+        >
+          <div className="rounded-xl bg-accent p-4 text-sm">
+            Request your school's Canvas connection and check its setup status.
+            <Link
+              to="/canvas"
+              className="inline-flex items-center gap-1 mt-4 text-primary"
+            >
+              Manage Canvas connection
+              <ArrowRight className="size-4"/>
+            </Link>
+          </div>
+        </Panel>
+
+
+        <Panel
           title="Ask 4.0"
           to="/chat"
           action="Open chat"
