@@ -31,7 +31,7 @@ function validPositiveId(value) {
 function validDate(value) {
   if (typeof value !== "string" || !value.trim()) return null;
   const date = new Date(value);
-  if (Number.isNaN(date.getTime()) || !/[zZ]|[+-]\d{2}:?\d{2}$/.test(value)) return null;
+  if (Number.isNaN(date.getTime()) || !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(value)) return null;
   return date.toISOString();
 }
 
