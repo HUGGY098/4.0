@@ -461,7 +461,7 @@ export default function Schedule() {
             <div className="space-y-2">
               {items.map((event) => {
                 const start = formatDateTime(event.start_time);
-                const due = formatDateTime(event.due_time);
+                const due = formatDateTime(event.end_time || event.due_time);
                 const end = formatDateTime(event.end_time);
                 const completed = isCompleted(event);
                 const updating = updatingIds.includes(event.id);
