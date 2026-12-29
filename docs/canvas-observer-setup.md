@@ -26,6 +26,7 @@ Add these variables:
 - `ADMIN_USER_IDS`: optional comma-separated Supabase Auth user UUIDs allowed to use `/admin/schools`. Either allowlist can be used; the server checks both.
 - `OBSERVER_PAIRING_ENCRYPTION_KEY`: a dedicated 32-byte key encoded as 64 hexadecimal characters. Generate locally with `openssl rand -hex 32`.
 - `CRON_SECRET`: a long random secret used to authenticate the scheduled daily job. Generate locally with `openssl rand -hex 32`.
+- `OBSERVER_WORKER_SECRET`: a separate long random secret required by `/api/canvas-observer-ingest`. Generate locally with `openssl rand -hex 32`. Keep it only in the future worker's secret store and Vercel; never put it in frontend code.
 
 Do not reuse `CANVAS_ENCRYPTION_KEY`; the Observer pairing-code storage uses its own key. Do not put secret values in source control or chat. Redeploy after setting the variables.
 
@@ -47,9 +48,11 @@ Pairing codes are sensitive. Reveal them only when completing the approved pairi
 
 Vercel Cron is configured to call `/api/canvas-sync` once per day. It requires `CRON_SECRET`.
 
-**The scheduler is currently a safe placeholder, not a working Canvas importer.** For active schools it records a `blocked` sync log stating that the authorized Observer browser worker is not connected. It does not log into Canvas, read student data, or claim that assignments were synced.
+**The scheduler is still a placeholder, not a working Canvas importer.** For active schools it records a `blocked` sync log. It does not log into Canvas or read student data.
 
-Actual daily assignment syncing still requires a separately hosted, school-approved browser worker, a secure session lifecycle, and a verified method to map each Observer account's permitted student data to the correct 4.0 user. Do not mark this integration production-ready until that worker is implemented and tested with explicit school authorization.
+The new `/api/canvas-observer-ingest` endpoint is the secure import receiver. It accepts normalized assignment records only from a worker holding `OBSERVER_WORKER_SECRET`, and it independently checks that the school is active and the target student has a `paired` Observer record for that school. It imports assignments into that student's `events` and `canvas_imports` records, preserving existing event completion status. The endpoint does not sign in to Canvas or collect assignments itself.
+
+**The browser worker is not implemented yet.** It still needs an approved, secure hosting and session-authentication design, plus testing that confirms the Observer account is viewing the intended student before sending data. Do not share an Observer password or browser session with the frontend, put credentials in source control, bypass Canvas login protections, or mark this integration production-ready until the worker has been implemented and tested with appropriate authorization.
 
 ## Routes
 
