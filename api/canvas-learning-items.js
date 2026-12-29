@@ -143,13 +143,56 @@ export default async function handler(req, res) {
     if (!rows.length) return res.status(400).json({ error: "No valid learning items were provided." });
     const { data, error } = await admin.from("canvas_learning_items")
       .upsert(rows, { onConflict: "user_id,source_key" })
-      .select("id,kind,title,course_name,due_at,due_text,published,needs_review");
+      .select("id,event_id,kind,title,course_name,due_at,due_text,published,needs_review");
     if (error) throw error;
+
+    let calendarEventsCreated = 0;
+    let calendarEventsUpdated = 0;
+    for (const item of data || []) {
+      if (!["assignment", "assessment", "task"].includes(item.kind) || !item.due_at || item.published === false) continue;
+      const eventPayload = {
+        user_id: user.id,
+        title: item.title,
+        type: item.kind === "assessment" ? "exam" : "assignment",
+        course: item.course_name || "",
+        due_time: item.due_at,
+        source: "canvas",
+        importance_score: 5
+      };
+
+      let eventId = item.event_id;
+      if (eventId) {
+        const { error: updateError } = await admin.from("events")
+          .update({
+            title: eventPayload.title,
+            type: eventPayload.type,
+            course: eventPayload.course,
+            due_time: eventPayload.due_time,
+            source: "canvas"
+          })
+          .eq("id", eventId).eq("user_id", user.id);
+        if (updateError) throw updateError;
+        calendarEventsUpdated++;
+      } else {
+        const { data: created, error: insertError } = await admin.from("events")
+          .insert({ ...eventPayload, status: "pending" })
+          .select("id").single();
+        if (insertError) throw insertError;
+        eventId = created.id;
+        const { error: linkError } = await admin.from("canvas_learning_items")
+          .update({ event_id: eventId })
+          .eq("id", item.id).eq("user_id", user.id);
+        if (linkError) throw linkError;
+        calendarEventsCreated++;
+      }
+    }
 
     return res.status(200).json({
       success: true,
       received: body.items.length,
       saved: data?.length || 0,
+      calendarEventsCreated,
+      calendarEventsUpdated,
       items: data || []
     });
   } catch (error) {
