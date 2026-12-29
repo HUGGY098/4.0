@@ -81,54 +81,70 @@ export function normalizeLearningItem(item, context = {}) {
   };
 }
 
-function closestText(node, selector) {
-  try {
-    return text(node.closest(selector)?.textContent || "", 2000);
-  } catch {
-    return "";
-  }
-}
-
 function explicitDueDate(node) {
-  const timeNode = node.closest("li, tr, article, section")?.querySelector?.("time[datetime]")
+  const timeNode = node.closest("li, tr, article, section, td")?.querySelector?.("time[datetime]")
     || node.parentElement?.querySelector?.("time[datetime]");
   return timeNode?.getAttribute?.("datetime") || null;
 }
 
-function headingSection(heading) {
-  const parts = [];
-  let current = heading;
-  for (let depth = 0; current && depth < 3; depth++, current = current.parentElement) {
-    const label = current.getAttribute?.("aria-label");
-    if (label) parts.push(text(label, 120));
-  }
-  return parts.reverse().join(" / ") || text(heading.textContent, 160);
+function explicitDueText(value) {
+  const match = text(value, 1000).match(/\\b(?:due|by)\\s+(?:BOC\\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\b[^,.;]*/i);
+  return match ? text(match[0], 250) : null;
 }
 
-function collectHeadingItems(document, matcher, kind, pageUrl, context) {
+function collectHeadingItems(document, matcher, kind, context) {
   const output = [];
   const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
+  let currentDay = null;
+
   for (const heading of headings) {
     const headingText = text(heading.textContent, 160);
+    if (DAY_NAMES.test(headingText)) {
+      currentDay = (headingText.match(DAY_NAMES) || [headingText])[0].replace(/[-:].*$/, "").trim();
+      continue;
+    }
     if (!matcher.test(headingText)) continue;
-    let sibling = heading.nextElementSibling;
-    let guard = 0;
-    while (sibling && guard++ < 40 && !/^H[1-6]$/.test(sibling.tagName || "")) {
-      const candidates = sibling.matches?.("li,p,td,th,dd") ? [sibling] : [...(sibling.querySelectorAll?.("li,p,td,dd") || [])];
-      for (const candidate of candidates) {
-        const value = text(candidate.textContent, 1000);
-        if (!value || value.length < 3) continue;
-        const item = normalizeLearningItem({
-          title: value,
-          kind,
-          section: headingText,
-          sourceText: value,
-          dueAt: explicitDueDate(candidate),
-          url: null
-        }, context);
-        if (item.valid) output.push(item.item);
+
+    const candidates = [];
+    const cell = heading.closest?.("td,th");
+    if (cell) {
+      const row = cell.closest?.("tr");
+      const cells = row ? [...row.querySelectorAll("td,th")] : [];
+      const cellIndex = cells.indexOf(cell);
+      const followingCells = cellIndex >= 0 ? cells.slice(cellIndex + 1) : [];
+      for (const nextCell of followingCells) {
+        const nested = [...(nextCell.querySelectorAll?.("li,p,dd") || [])];
+        if (nested.length) candidates.push(...nested);
+        else candidates.push(nextCell);
       }
-      sibling = sibling.nextElementSibling;
+      if (!followingCells.length) {
+        const cellText = text(cell.textContent, 2000).replace(headingText, "").trim();
+        if (cellText) candidates.push({ textContent: cellText, closest: () => cell, getAttribute: () => null });
+      }
+    } else {
+      let sibling = heading.nextElementSibling;
+      let guard = 0;
+      while (sibling && guard++ < 40 && !/^H[1-6]$/.test(sibling.tagName || "")) {
+        const nested = sibling.matches?.("li,p,td,th,dd") ? [sibling] : [...(sibling.querySelectorAll?.("li,p,td,th,dd") || [])];
+        if (nested.length) candidates.push(...nested);
+        else if (text(sibling.textContent, 1000)) candidates.push(sibling);
+        sibling = sibling.nextElementSibling;
+      }
+    }
+
+    for (const candidate of candidates) {
+      const value = text(candidate.textContent, 1000);
+      if (!value || value.length < 3 || value.toLowerCase() === headingText.toLowerCase()) continue;
+      const item = normalizeLearningItem({
+        title: value,
+        kind,
+        section: headingText,
+        day: currentDay,
+        sourceText: value,
+        dueAt: explicitDueDate(candidate),
+        dueText: explicitDueText(value)
+      }, context);
+      if (item.valid) output.push(item.item);
     }
   }
   return output;
@@ -183,9 +199,9 @@ export function readCanvasLearningContent(document, pageUrl, context = {}) {
     if (item.valid) (kind === "assessment" ? assessments : assignments).push(item.item);
   }
 
-  const tasks = collectHeadingItems(document, HOMEWORK_HEADING, "task", pageUrl, common);
-  const studyTopics = collectHeadingItems(document, STUDY_HEADING, "study_topic", pageUrl, common);
-  const classActivities = collectHeadingItems(document, CLASS_HEADING, "class_activity", pageUrl, common);
+  const tasks = collectHeadingItems(document, HOMEWORK_HEADING, "task", common);
+  const studyTopics = collectHeadingItems(document, STUDY_HEADING, "study_topic", common);
+  const classActivities = collectHeadingItems(document, CLASS_HEADING, "class_activity", common);
 
   const diagnostics = [];
   if (!assignments.length) diagnostics.push("no_assignment_resources_found");
