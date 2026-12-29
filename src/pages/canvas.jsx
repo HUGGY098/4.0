@@ -27,6 +27,7 @@ export default function CanvasSchool() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [schoolAlreadyPaired, setSchoolAlreadyPaired] = useState(null);
 
   async function refresh() {
     setLoading(true);
@@ -49,7 +50,8 @@ export default function CanvasSchool() {
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await callApi({ action: "request_connection", schoolName, canvasDomain, message });
-      setNotice(result.alreadyRequested ? "You already have a request for this school." : "Your school connection request was sent.");
+      setSchoolAlreadyPaired(result.alreadyPaired || null);
+      setNotice(result.alreadyPaired ? "This school is already connected to 4.0. You do not need another request." : result.alreadyRequested ? "You already have a request for this school." : "Your school connection request was sent.");
       setSchoolName(""); setCanvasDomain(""); setMessage("");
       await refresh();
     } catch (err) { setError(err.message); }
@@ -82,6 +84,7 @@ export default function CanvasSchool() {
       </div>
 
       {notice && <div className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm">{notice}</div>}
+      {schoolAlreadyPaired && <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm"><strong>{schoolAlreadyPaired.name}</strong> is already connected to 4.0. Status: <strong>{schoolAlreadyPaired.connection_status}</strong>.</div>}
       {error && <div role="alert" className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm">{error}</div>}
 
       <section className="mb-6 rounded-2xl border border-border bg-card p-5">
@@ -108,18 +111,19 @@ export default function CanvasSchool() {
         {paired && <div className="mt-4 flex items-center gap-2 text-sm text-emerald-600"><CheckCircle2 className="size-4" /> Your Observer pairing is marked complete.</div>}
       </section>
 
-      {approvedRequest && !paired && pairing?.pairing_status !== "code_submitted" && (
+      {!paired && pairing?.pairing_status !== "code_submitted" && (
         <form onSubmit={submitCode} className="mb-6 rounded-2xl border border-border bg-card p-5">
           <h2 className="font-semibold">Submit your Canvas pairing code</h2>
           <p className="mt-1 text-sm text-muted-foreground">Generate an Observer pairing code in Canvas, then enter it here. Only submit it after your school's request has been approved.</p>
           <label className="mt-4 block text-sm font-medium" htmlFor="pairing-code">Canvas pairing code</label>
-          <input id="pairing-code" autoComplete="off" value={pairingCode} onChange={event => setPairingCode(event.target.value)} className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5" placeholder="Enter pairing code" required maxLength={100} />
+          <input id="pairing-code" autoComplete="off" value={pairingCode} onChange={event => setPairingCode(event.target.value)} className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5" placeholder="Enter Canvas Observer pairing code" required maxLength={100} disabled={!approvedRequest} />
           <p className="mt-2 text-xs text-muted-foreground">The code is encrypted while stored and is only revealed to the authorized 4.0 administrator for pairing. It is cleared after pairing is confirmed. Only submit a code when you have permission from your school and are authorized to connect this Canvas account.</p>
           <label className="mt-4 flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={pairingConsent} onChange={event => setPairingConsent(event.target.checked)} className="mt-1" required />
+            <input type="checkbox" checked={pairingConsent} onChange={event => setPairingConsent(event.target.checked)} className="mt-1" required disabled={!approvedRequest} />
             <span>I authorize 4.0's administrator to use this pairing code to connect my Canvas Observer access for assignment syncing.</span>
           </label>
-          <button disabled={busy || !pairingCode.trim() || !pairingConsent} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
+          {!approvedRequest && <p className="mt-3 text-xs text-muted-foreground">Your school request must be approved before you can submit the code.</p>}
+          <button disabled={busy || !approvedRequest || !pairingCode.trim() || !pairingConsent} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
             {busy && <Loader2 className="size-4 animate-spin" />} Submit pairing code
           </button>
         </form>
@@ -137,11 +141,11 @@ export default function CanvasSchool() {
         <p className="mt-1 text-sm text-muted-foreground">Tell us which school you attend. We'll review the request and coordinate the Canvas setup.</p>
         <label className="mt-4 block text-sm font-medium" htmlFor="school-name">School name</label>
         <input id="school-name" value={schoolName} onChange={event => setSchoolName(event.target.value)} className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5" placeholder="Example: Lincoln High School" required maxLength={120} />
-        <label className="mt-4 block text-sm font-medium" htmlFor="canvas-domain">Canvas website domain <span className="font-normal text-muted-foreground">(optional)</span></label>
-        <input id="canvas-domain" value={canvasDomain} onChange={event => setCanvasDomain(event.target.value)} className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5" placeholder="school.instructure.com" maxLength={180} />
+        <label className="mt-4 block text-sm font-medium" htmlFor="canvas-domain">Canvas website URL</label>
+        <input id="canvas-domain" value={canvasDomain} onChange={event => setCanvasDomain(event.target.value)} className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5" type="url" placeholder="https://school.instructure.com" required maxLength={180} />
         <label className="mt-4 block text-sm font-medium" htmlFor="school-message">Anything we should know? <span className="font-normal text-muted-foreground">(optional)</span></label>
         <textarea id="school-message" value={message} onChange={event => setMessage(event.target.value)} className="mt-2 min-h-20 w-full rounded-xl border border-input bg-background px-3 py-2.5" maxLength={500} placeholder="Optional note" />
-        <button disabled={busy || !schoolName.trim()} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
+        <button disabled={busy || !schoolName.trim() || !canvasDomain.trim()} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
           {busy && <Loader2 className="size-4 animate-spin" />} Request school connection
         </button>
       </form>
