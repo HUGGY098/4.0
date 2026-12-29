@@ -39,8 +39,11 @@ async function getUser(req) {
 }
 
 function isAdmin(user) {
-  const allowed = (process.env.ADMIN_USER_IDS || "").split(",").map(value => value.trim()).filter(Boolean);
-  return !!user && allowed.includes(user.id);
+  if (!user) return false;
+  const allowedIds = (process.env.ADMIN_USER_IDS || "").split(",").map(value => value.trim()).filter(Boolean);
+  const allowedEmails = (process.env.ADMIN_EMAILS || "").split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
+  const email = String(user.email || "").trim().toLowerCase();
+  return allowedIds.includes(user.id) || (!!email && allowedEmails.includes(email));
 }
 
 function cleanText(value, max = 180) {
@@ -87,6 +90,10 @@ export default async function handler(req, res) {
 
     const body = req.body || {};
     const action = body.action;
+
+    if (action === "admin_status") {
+      return res.status(200).json({ isAdmin: isAdmin(user) });
+    }
 
     if (action === "request_connection") {
       const schoolName = cleanText(body.schoolName, 120);
