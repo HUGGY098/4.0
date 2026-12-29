@@ -28,7 +28,7 @@ function stopCode(page) {
 }
 
 async function signInAsParent(page, school, credentials) {
-  const origin = `https://${school.canvas_domain}`;
+  const origin = `https://${school.canvasDomain}`;
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
 
   const parentChoice = page.getByRole("link", { name: /^parent(?: sign in| login)?$/i }).first();
@@ -44,7 +44,7 @@ async function signInAsParent(page, school, credentials) {
   }
 
   const formAction = await username.evaluate(input => input.form?.action || location.href);
-  if (new URL(formAction).hostname !== school.canvas_domain) throw new Error("external_login_flow_blocked");
+  if (new URL(formAction).hostname !== school.canvasDomain) throw new Error("external_login_flow_blocked");
 
   await username.fill(credentials.username);
   await password.fill(credentials.password);
@@ -56,7 +56,7 @@ async function signInAsParent(page, school, credentials) {
 
   const challenge = stopCode(page);
   if (challenge) throw new Error(challenge);
-  if (new URL(page.url()).hostname !== school.canvas_domain) throw new Error("external_login_flow_blocked");
+  if (new URL(page.url()).hostname !== school.canvasDomain) throw new Error("external_login_flow_blocked");
   if (await page.locator("input[type='password']").isVisible().catch(() => false)) {
     const text = (await page.locator("body").innerText().catch(() => "")).toLowerCase();
     if (/captcha|verification code|authenticator|multi.factor|two.factor|security challenge/.test(text)) {
@@ -193,7 +193,7 @@ async function extractAgendaItems(page, html, course) {
 
 async function collectStudentData(context, page, school, student) {
   await selectObservedStudent(page, student.canvasUserId);
-  const dashboard = await canvasGet(context, school.canvas_domain,
+  const dashboard = await canvasGet(context, school.canvasDomain,
     `/api/v1/dashboard/dashboard_cards?observed_user_id=${student.canvasUserId}`);
   if (!Array.isArray(dashboard)) throw new Error("dashboard_identity_check_failed");
 
@@ -209,7 +209,7 @@ async function collectStudentData(context, page, school, student) {
 
   const items = [];
   for (const course of uniqueCourses) {
-    const assignments = await canvasGet(context, school.canvas_domain,
+    const assignments = await canvasGet(context, school.canvasDomain,
       `/api/v1/courses/${course.id}/assignments?per_page=100&order_by=due_at`);
     for (const assignment of assignments || []) {
       if (!assignment?.id || !assignment?.name || assignment.published === false) continue;
@@ -220,13 +220,13 @@ async function collectStudentData(context, page, school, student) {
         canvasCourseId: course.id,
         canvasResourceId: Number(assignment.id),
         dueAt: assignment.due_at || null,
-        url: assignment.html_url || `https://${school.canvas_domain}/courses/${course.id}/assignments/${assignment.id}`,
+        url: assignment.html_url || `https://${school.canvasDomain}/courses/${course.id}/assignments/${assignment.id}`,
         published: assignment.published !== false,
         sourceText: assignment.name
       });
     }
 
-    const quizzes = await canvasGet(context, school.canvas_domain,
+    const quizzes = await canvasGet(context, school.canvasDomain,
       `/api/v1/courses/${course.id}/quizzes?per_page=100`).catch(() => []);
     for (const quiz of quizzes || []) {
       if (!quiz?.id || !quiz?.title || quiz.published === false) continue;
@@ -237,20 +237,20 @@ async function collectStudentData(context, page, school, student) {
         canvasCourseId: course.id,
         canvasResourceId: Number(quiz.id),
         dueAt: quiz.due_at || null,
-        url: quiz.html_url || `https://${school.canvas_domain}/courses/${course.id}/quizzes/${quiz.id}`,
+        url: quiz.html_url || `https://${school.canvasDomain}/courses/${course.id}/quizzes/${quiz.id}`,
         published: quiz.published !== false,
         sourceText: quiz.title
       });
     }
 
-    const pages = await canvasGet(context, school.canvas_domain,
+    const pages = await canvasGet(context, school.canvasDomain,
       `/api/v1/courses/${course.id}/pages?per_page=100`).catch(() => []);
     for (const pageInfo of (pages || []).slice(0, 40)) {
       if (!pageInfo?.url) continue;
-      const detail = await canvasGet(context, school.canvas_domain,
+      const detail = await canvasGet(context, school.canvasDomain,
         `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
       if (!detail?.body) continue;
-      const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvas_domain });
+      const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
       items.push(...agenda);
     }
   }
