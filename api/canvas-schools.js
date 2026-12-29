@@ -90,12 +90,20 @@ export default async function handler(req, res) {
 
     if (action === "request_connection") {
       const schoolName = cleanText(body.schoolName, 120);
-      const canvasDomain = cleanText(body.canvasDomain, 180).toLowerCase();
+      const canvasDomainInput = cleanText(body.canvasDomain, 180).toLowerCase();
       const studentMessage = cleanText(body.message, 500);
       if (schoolName.length < 2) return res.status(400).json({ error: "Enter your school's name." });
-      if (canvasDomain && (!/^[a-z0-9.-]+$/.test(canvasDomain) || !canvasDomain.includes(".") || canvasDomain.includes(".."))) {
-        return res.status(400).json({ error: "Enter a Canvas domain such as school.instructure.com, without https:// or a page path." });
+      if (!canvasDomainInput) return res.status(400).json({ error: "Enter your school's Canvas website URL." });
+      let parsedCanvasUrl;
+      try {
+        parsedCanvasUrl = new URL(canvasDomainInput.startsWith("http") ? canvasDomainInput : "https://" + canvasDomainInput);
+      } catch {
+        return res.status(400).json({ error: "Enter a valid Canvas website URL." });
       }
+      if (parsedCanvasUrl.protocol !== "https:" || parsedCanvasUrl.username || parsedCanvasUrl.password || parsedCanvasUrl.port || parsedCanvasUrl.pathname !== "/" || parsedCanvasUrl.search || parsedCanvasUrl.hash) {
+        return res.status(400).json({ error: "Use your school's HTTPS Canvas homepage URL, without a page path." });
+      }
+      const normalizedCanvasDomain = parsedCanvasUrl.hostname;
 
       const normalizedName = schoolName.toLowerCase().replace(/\s+/g, " ");
       const { data: existingSchool, error: existingSchoolError } = await admin
@@ -105,10 +113,28 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (existingSchoolError) throw existingSchoolError;
 
+      if (existingSchool) {
+        const { count, error: pairedCheckError } = await admin.from("observer_students")
+          .select("id", { count: "exact", head: true })
+          .eq("school_id", existingSchool.id)
+          .eq("pairing_status", "paired");
+        if (pairedCheckError) throw pairedCheckError;
+        if (existingSchool.connection_status === "active" || (count || 0) > 0) {
+          return res.status(200).json({
+            alreadyPaired: {
+              id: existingSchool.id,
+              name: existingSchool.name,
+              connection_status: existingSchool.connection_status,
+              pairedStudents: count || 0
+            },
+            school: existingSchool
+          });
+        }
+      }
+
       let school = existingSchool;
       if (!school) {
-        const schoolPayload = { name: schoolName, normalized_name: normalizedName };
-        if (canvasDomain) schoolPayload.canvas_domain = canvasDomain;
+        const schoolPayload = { name: schoolName, normalized_name: normalizedName, canvas_domain: normalizedCanvasDomain };
         const { data: createdSchool, error: createSchoolError } = await admin
           .from("schools")
           .insert(schoolPayload)
