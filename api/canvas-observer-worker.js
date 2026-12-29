@@ -15,7 +15,7 @@ function safeEqual(left, right) {
 
 function workerSecret(req) {
   const expected = process.env.OBSERVER_WORKER_SECRET || "";
-  const supplied = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   return safeEqual(expected, supplied);
 }
 
