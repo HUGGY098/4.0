@@ -28,6 +28,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check Observer worker and API syntax
+        run: |
+          node --check scripts/canvas-observer/observer-worker.js
+          node --check api/canvas-observer-worker.js
+          node --check api/canvas-observer-ingest.js
       - name: Run Canvas reader tests
         run: |
           node --test scripts/canvas-observer/assignment-reader.test.js

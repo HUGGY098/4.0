@@ -7,7 +7,9 @@ This feature adds school connection requests and a manual Observer pairing workf
 - Student page: `/canvas`
 - Admin page: `/admin/schools`
 - Server API: `/api/canvas-schools`
-- Daily scheduler endpoint: `/api/canvas-sync`
+- Worker configuration endpoint: `/api/canvas-observer-worker`
+- Signed ingestion endpoint: `/api/canvas-observer-ingest`
+- GitHub Actions worker: `.github/workflows/canvas-observer-daily-sync.yml`
 - Supabase migration: `supabase/migrations/202612280002_school_observer_onboarding.sql`
 
 The existing personal Canvas API-token integration is left in place.
@@ -26,8 +28,7 @@ Add these variables:
 - `ADMIN_USER_IDS`: optional comma-separated Supabase Auth user UUIDs allowed to use `/admin/schools`. Either allowlist can be used; the server checks both.
 - `OBSERVER_PAIRING_ENCRYPTION_KEY`: a dedicated 32-byte key encoded as 64 hexadecimal characters. Generate locally with `openssl rand -hex 32`.
 - `OBSERVER_CREDENTIALS_ENCRYPTION_KEY`: a separate dedicated 32-byte key encoded as 64 hexadecimal characters for each school’s Observer username/password encryption. Generate locally with `openssl rand -hex 32`. Never reuse the pairing-code or Canvas API-token key.
-- `CRON_SECRET`: a long random secret used to authenticate the scheduled daily job. Generate locally with `openssl rand -hex 32`.
-- `OBSERVER_WORKER_SECRET`: a separate long random secret required by `/api/canvas-observer-ingest`. Generate locally with `openssl rand -hex 32`. Keep it only in the future worker's secret store and Vercel; never put it in frontend code.
+- `OBSERVER_WORKER_SECRET`: a separate long random secret used by the worker configuration endpoint and to sign short-lived, student-specific ingestion leases. Generate locally with `openssl rand -hex 32`. Store the same value as a Vercel environment variable and as a GitHub Actions repository secret named `OBSERVER_WORKER_SECRET`. Never put it in frontend code or source control.
 
 Do not reuse `CANVAS_ENCRYPTION_KEY`; the Observer pairing-code storage uses its own key. Do not put secret values in source control or chat. Redeploy after setting the variables.
 
@@ -59,15 +60,27 @@ The server action `verify_student_identity` records a Canvas numeric user ID and
 
 Run both SQL migrations in timestamp order in Supabase before deploying this branch. Existing paired student records will need identity verification before they can import assignments.
 
-## Daily scheduler status
+## Observer worker status
 
-Vercel Cron is configured to call `/api/canvas-sync` once per day. It requires `CRON_SECRET`.
+The GitHub Actions workflow `.github/workflows/canvas-observer-daily-sync.yml` is scheduled daily at 11:00 UTC and can also be started manually from the Actions tab. It runs a read-only Playwright worker in an ephemeral GitHub-hosted runner.
 
-**The scheduler is still a placeholder, not a working Canvas importer.** For active schools it records a `blocked` sync log. It does not log into Canvas or read student data.
+Before enabling it, add the same `OBSERVER_WORKER_SECRET` value to:
+- Vercel project environment variables (Production and Preview only if required).
+- GitHub repository Settings → Secrets and variables → Actions → New repository secret.
 
-The new `/api/canvas-observer-ingest` endpoint is the secure import receiver. It accepts normalized assignment records only from a worker holding `OBSERVER_WORKER_SECRET`, and it independently checks that the school is active and the target student has a `paired` Observer record for that school. It imports assignments into that student's `events` and `canvas_imports` records, preserving existing event completion status. The endpoint does not sign in to Canvas or collect assignments itself.
+The worker configuration endpoint returns only active schools with stored Observer credentials. It decrypts each school's credentials server-side and returns them over HTTPS to the ephemeral runner. The runner keeps them in memory and does not print them. Each verified student receives a short-lived signed lease bound to that school's ID, the 4.0 user ID, and the verified numeric Canvas user ID. The ingestion endpoint rejects requests without a valid lease and independently rechecks the current pairing and school status.
 
-**The browser worker is not implemented yet.** It still needs an approved, secure hosting and session-authentication design, plus testing that confirms the Observer account is viewing the intended student before sending data. Do not share an Observer password or browser session with the frontend, put credentials in source control, bypass Canvas login protections, or mark this integration production-ready until the worker has been implemented and tested with appropriate authorization.
+The worker uses the saved Observer account, selects the Parent sign-in path only, confirms the selected student ID through the Observer selector, reads that student's dashboard courses, assignments, quizzes, and available course pages, and sends normalized learning items to the signed ingestion endpoint. The importer stores assignments, assessments, homework tasks, study topics, and class activities in the student's own `canvas_learning_items` records. Assignments, assessments, and homework tasks are linked to Smart Schedule events using `events.end_time`.
+
+**Safety stops:** the worker does not choose Staff or Student sign-in. It stops when the Parent login form is unavailable, login redirects to an external SSO flow, MFA/CAPTCHA/verification is detected, the student selector or numeric identity cannot be confirmed, or the selected student's data cannot be read. It does not attempt to bypass those conditions.
+
+**Important limitations before production use:**
+- The worker has not been tested against a live Observer account in this repository's CI. CI can validate code/build, but cannot prove that the school's live login form and student selector match the supported DOM.
+- Canvas course pages and teacher weekly agenda layouts vary. The first pass parses explicit homework/study headings from accessible course pages; some layouts will need additional parser coverage.
+- The Canvas API endpoints available to an Observer account depend on the institution's Canvas configuration and Observer permissions. A denied endpoint is not bypassed.
+- GitHub Actions receives the decrypted Observer credentials in runner memory. Use only a private repository with restricted Actions access, rotate the worker secret if exposure is suspected, and do not enable debug logging.
+- The workflow requires the Supabase migrations from the school foundation and Canvas learning items to have been applied, plus valid encrypted Observer credentials and verified student identities.
+- The legacy `/api/canvas-sync` placeholder is no longer scheduled by Vercel. GitHub Actions is the sole daily scheduler.
 
 ## Routes
 

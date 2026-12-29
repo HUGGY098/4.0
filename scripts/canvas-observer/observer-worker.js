@@ -1,0 +1,323 @@
+import { chromium } from "playwright";
+
+const BASE_URL = (process.env.FOUR_POINT_O_BASE_URL || "https://4-0-iota.vercel.app").replace(/\/$/, "");
+const WORKER_SECRET = process.env.OBSERVER_WORKER_SECRET || "";
+const TIMEOUT = 20_000;
+
+if (!WORKER_SECRET) throw new Error("OBSERVER_WORKER_SECRET is not configured.");
+
+async function apiJson(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${WORKER_SECRET}`,
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    },
+    signal: AbortSignal.timeout(30_000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `4.0 API returned ${response.status}`);
+  return data;
+}
+
+function stopCode(page) {
+  const url = page.url().toLowerCase();
+  if (/saml|sso|oauth|openid|mfa|two.factor|verify/.test(url)) return "login_challenge";
+  return null;
+}
+
+async function signInAsParent(page, school, credentials) {
+  const origin = `https://${school.canvasDomain}`;
+  await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
+
+  const parentLink = page.getByRole("link", { name: /^parent(?: sign in| login)?$/i }).first();
+  const parentButton = page.getByRole("button", { name: /^parent(?: sign in| login)?$/i }).first();
+  if (await parentLink.isVisible().catch(() => false)) {
+    await parentLink.click();
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+  } else if (await parentButton.isVisible().catch(() => false)) {
+    await parentButton.click();
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+  }
+
+  const username = page.locator("#pseudonym_session_unique_id, input[name='pseudonym_session[unique_id]']").first();
+  const password = page.locator("#pseudonym_session_password, input[name='pseudonym_session[password]']").first();
+  if (!(await username.isVisible().catch(() => false)) || !(await password.isVisible().catch(() => false))) {
+    throw new Error(stopCode(page) || "unsupported_parent_login");
+  }
+
+  const formAction = await username.evaluate(input => input.form?.action || location.href);
+  if (new URL(formAction).hostname !== school.canvasDomain) throw new Error("external_login_flow_blocked");
+
+  await username.fill(credentials.username);
+  await password.fill(credentials.password);
+  const submit = page.locator("form:has(#pseudonym_session_password) button[type='submit'], form:has(input[name='pseudonym_session[password]']) button[type='submit']").first();
+  if (!(await submit.isVisible().catch(() => false))) throw new Error("unsupported_parent_login");
+  await submit.click();
+  await page.waitForLoadState("domcontentloaded").catch(() => {});
+  await page.waitForTimeout(1500);
+
+  const challenge = stopCode(page);
+  if (challenge) throw new Error(challenge);
+  if (new URL(page.url()).hostname !== school.canvasDomain) throw new Error("external_login_flow_blocked");
+  if (await page.locator("input[type='password']").isVisible().catch(() => false)) {
+    const text = (await page.locator("body").innerText().catch(() => "")).toLowerCase();
+    if (/captcha|verification code|authenticator|multi.factor|two.factor|security challenge/.test(text)) {
+      throw new Error("login_challenge");
+    }
+    throw new Error("parent_login_failed");
+  }
+}
+
+async function selectObservedStudent(page, canvasUserId) {
+  const selector = page.locator('[data-testid="observed-student-dropdown"]').first();
+  if (!(await selector.isVisible().catch(() => false))) throw new Error("student_selector_unavailable");
+
+  const tag = await selector.evaluate(element => element.tagName.toLowerCase());
+  if (tag === "select") {
+    const option = await selector.locator("option").evaluateAll((options, wanted) =>
+      options.find(item => item.value === wanted || item.getAttribute("data-user-id") === wanted)?.value || null,
+      String(canvasUserId)
+    );
+    if (!option) throw new Error("student_identity_option_missing");
+    await selector.selectOption(option);
+  } else {
+    const currentId = await selector.getAttribute("data-observed-user-id")
+      || await selector.getAttribute("data-selected-user-id");
+    if (currentId !== String(canvasUserId)) {
+      await selector.click();
+      const option = page.locator(`[role="option"][data-user-id="${canvasUserId}"], [data-user-id="${canvasUserId}"]`).last();
+      if (!(await option.isVisible().catch(() => false))) throw new Error("student_identity_option_missing");
+      await option.click();
+    }
+  }
+
+  await page.waitForLoadState("domcontentloaded").catch(() => {});
+  await page.waitForTimeout(1000);
+  const confirmed = await selector.evaluate((element, wanted) => {
+    if (element.tagName.toLowerCase() === "select") {
+      const option = element.selectedOptions?.[0];
+      return element.value === wanted || option?.getAttribute("data-user-id") === wanted;
+    }
+    return element.getAttribute("data-observed-user-id") === wanted ||
+      element.getAttribute("data-selected-user-id") === wanted ||
+      element.querySelector(`[aria-selected="true"][data-user-id="${wanted}"]`) !== null;
+  }, String(canvasUserId));
+  if (!confirmed) throw new Error("student_identity_not_confirmed");
+}
+
+async function canvasGet(context, domain, path) {
+  const response = await context.request.get(`https://${domain}${path}`, {
+    timeout: TIMEOUT,
+    headers: { Accept: "application/json" }
+  });
+  if (!response.ok()) throw new Error(`canvas_read_failed_${response.status()}`);
+  return response.json();
+}
+
+async function extractAgendaItems(page, html, course) {
+  if (!html) return [];
+  return page.evaluate(({ html, courseId, courseName, baseUrl }) => {
+    const parsedDocument = new DOMParser().parseFromString(html, "text/html");
+    const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 1000);
+    const headings = [...parsedDocument.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
+    const output = [];
+    const dayPattern = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+    const groups = [
+      { pattern: /homework|to do|work to complete|assignments? due/i, kind: "task" },
+      { pattern: /study|review|learning targets?|learning objectives?|vocabulary|key concepts|skills to know/i, kind: "study_topic" },
+      { pattern: /in class|classwork|today in class|agenda|activities/i, kind: "class_activity" }
+    ];
+    let day = null;
+    for (const heading of headings) {
+      const headingText = clean(heading.textContent);
+      if (dayPattern.test(headingText)) {
+        day = headingText.match(dayPattern)[0];
+        continue;
+      }
+      const group = groups.find(item => item.pattern.test(headingText));
+      if (!group) continue;
+      const candidates = [];
+      const cell = heading.closest("td,th");
+      if (cell?.parentElement?.tagName === "TR") {
+        const cells = [...cell.parentElement.querySelectorAll("td,th")];
+        const index = cells.indexOf(cell);
+        for (const next of cells.slice(index + 1)) candidates.push(...next.querySelectorAll("li,p,dd"));
+        if (!candidates.length && cells[index + 1]) candidates.push(cells[index + 1]);
+      } else {
+        let sibling = heading.nextElementSibling;
+        let guard = 0;
+        while (sibling && guard++ < 30 && !/^H[1-6]$/.test(sibling.tagName)) {
+          if (sibling.matches("li,p,td,dd")) candidates.push(sibling);
+          else candidates.push(...sibling.querySelectorAll("li,p,td,dd"));
+          sibling = sibling.nextElementSibling;
+        }
+      }
+      for (const node of candidates) {
+        const title = clean(node.textContent);
+        if (title.length < 3 || title.toLowerCase() === headingText.toLowerCase()) continue;
+        const time = node.querySelector("time[datetime]") || node.closest("tr,li")?.querySelector("time[datetime]");
+        const link = node.querySelector("a[href]");
+        let url = null;
+        if (link) {
+          try {
+            const parsed = new URL(link.href, baseUrl);
+            if (parsed.origin === new URL(baseUrl).origin) {
+              parsed.search = "";
+              parsed.hash = "";
+              url = parsed.toString();
+            }
+          } catch {}
+        }
+        const dueText = title.match(/\b(?:due|by)\s+(?:BOC\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^,.;]*/i)?.[0] || null;
+        output.push({
+          kind: group.kind,
+          title,
+          courseName,
+          canvasCourseId: courseId,
+          dueAt: time?.getAttribute("datetime") || null,
+          dueText,
+          day,
+          section: headingText,
+          sourceText: title,
+          url,
+          published: null,
+          needsReview: Boolean(dueText && !time?.getAttribute("datetime"))
+        });
+      }
+    }
+    return output;
+  }, {
+    courseId: course.id,
+    courseName: course.name,
+    baseUrl: `https://${course.domain}/courses/${course.id}`,
+    html
+  });
+}
+
+async function collectStudentData(context, page, school, student) {
+  await selectObservedStudent(page, student.canvasUserId);
+  const dashboard = await canvasGet(context, school.canvasDomain,
+    `/api/v1/dashboard/dashboard_cards?observed_user_id=${student.canvasUserId}`);
+  if (!Array.isArray(dashboard) && !Array.isArray(dashboard?.dashboard_cards)) {
+    throw new Error("dashboard_identity_check_failed");
+  }
+
+  const cards = await page.locator("#DashboardCard_Container a.ic-DashboardCard__link[href*='/courses/']").evaluateAll(links =>
+    links.map(link => {
+      const match = link.getAttribute("href")?.match(/\/courses\/(\d+)/);
+      const title = link.querySelector("[data-testid='dashboard-card-title']")?.textContent || link.textContent;
+      return match ? { id: Number(match[1]), name: String(title || "").trim().slice(0, 250) } : null;
+    }).filter(Boolean)
+  );
+  const uniqueCourses = [...new Map(cards.map(course => [course.id, course])).values()];
+  if (!uniqueCourses.length) throw new Error("no_observed_courses_found");
+
+  const items = [];
+  for (const course of uniqueCourses) {
+    const assignments = await canvasGet(context, school.canvasDomain,
+      `/api/v1/courses/${course.id}/assignments?per_page=100&order_by=due_at`);
+    for (const assignment of assignments || []) {
+      if (!assignment?.id || !assignment?.name || assignment.published === false) continue;
+      items.push({
+        kind: "assignment",
+        title: assignment.name,
+        courseName: course.name,
+        canvasCourseId: course.id,
+        canvasResourceId: Number(assignment.id),
+        dueAt: assignment.due_at || null,
+        url: assignment.html_url || `https://${school.canvasDomain}/courses/${course.id}/assignments/${assignment.id}`,
+        published: assignment.published !== false,
+        sourceText: assignment.name
+      });
+    }
+
+    const quizzes = await canvasGet(context, school.canvasDomain,
+      `/api/v1/courses/${course.id}/quizzes?per_page=100`).catch(() => []);
+    for (const quiz of quizzes || []) {
+      if (!quiz?.id || !quiz?.title || quiz.published === false) continue;
+      items.push({
+        kind: "assessment",
+        title: quiz.title,
+        courseName: course.name,
+        canvasCourseId: course.id,
+        canvasResourceId: Number(quiz.id),
+        dueAt: quiz.due_at || null,
+        url: quiz.html_url || `https://${school.canvasDomain}/courses/${course.id}/quizzes/${quiz.id}`,
+        published: quiz.published !== false,
+        sourceText: quiz.title
+      });
+    }
+
+    const pages = await canvasGet(context, school.canvasDomain,
+      `/api/v1/courses/${course.id}/pages?per_page=100`).catch(() => []);
+    for (const pageInfo of (pages || []).slice(0, 40)) {
+      if (!pageInfo?.url) continue;
+      const detail = await canvasGet(context, school.canvasDomain,
+        `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
+      if (!detail?.body) continue;
+      const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
+      items.push(...agenda);
+    }
+  }
+  await page.goto(`https://${school.canvasDomain}`, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
+  return items;
+}
+
+async function runSchool(school) {
+  const config = await apiJson(`${BASE_URL}/api/canvas-observer-worker?action=school&schoolId=${encodeURIComponent(school.id)}`);
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ acceptDownloads: false });
+    const page = await context.newPage();
+    page.setDefaultTimeout(TIMEOUT);
+    await signInAsParent(page, config.school, config.credentials);
+
+    let studentsChecked = 0;
+    let itemsSaved = 0;
+    for (const student of config.students) {
+      try {
+        const items = await collectStudentData(context, page, config.school, student);
+        const response = await fetch(`${BASE_URL}/api/canvas-observer-ingest`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${student.leaseToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ items }),
+          signal: AbortSignal.timeout(45_000)
+        });
+        if (!response.ok) throw new Error("4.0_ingest_failed");
+        const result = await response.json();
+        studentsChecked++;
+        itemsSaved += Number(result.saved || 0);
+      } catch (error) {
+        // A student identity or access failure must not fall through to another student's data.
+        console.error("Student sync stopped:", error.message);
+        if (/student_identity|student_selector|login_challenge|unsupported_parent|external_login|parent_login/.test(error.message)) {
+          throw error;
+        }
+      }
+    }
+    console.log(JSON.stringify({ schoolSync: "completed", studentsChecked, itemsSaved }));
+  } finally {
+    await browser.close();
+  }
+}
+
+async function main() {
+  const { schools } = await apiJson(`${BASE_URL}/api/canvas-observer-worker?action=schools`);
+  for (const school of schools || []) {
+    try {
+      await runSchool(school);
+    } catch (error) {
+      console.error("School sync stopped:", error.message);
+    }
+  }
+}
+
+main().catch(error => {
+  console.error("Observer worker stopped:", error.message);
+  process.exitCode = 1;
+});
