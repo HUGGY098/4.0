@@ -10,7 +10,6 @@ import {
   ListChecks,
   Calendar,
   Apple,
-  GraduationCap,
   Trash2,
   Circle,
   CircleCheck,
