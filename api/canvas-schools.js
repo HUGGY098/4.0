@@ -68,16 +68,18 @@ function cleanText(value, max = 180) {
 }
 
 async function adminOverview() {
-  const [requestsResult, schoolsResult, logsResult] = await Promise.all([
+  const [requestsResult, schoolsResult, logsResult, connectionsResult] = await Promise.all([
     admin.from("school_requests")
       .select("id,status,created_at,updated_at,student_message,schools(id,name,canvas_domain,connection_status),user_id")
       .order("created_at", { ascending: false }).limit(200),
     admin.from("schools").select("id,name,canvas_domain,connection_status,created_at,updated_at").order("name"),
-    admin.from("canvas_sync_logs").select("id,school_id,status,started_at,finished_at,students_checked,assignments_added,assignments_updated,message").order("created_at", { ascending: false }).limit(100)
+    admin.from("canvas_sync_logs").select("id,school_id,status,started_at,finished_at,students_checked,assignments_added,assignments_updated,message").order("created_at", { ascending: false }).limit(100),
+    admin.from("observer_connections").select("school_id,credential_status,last_verified_at")
   ]);
   if (requestsResult.error) throw requestsResult.error;
   if (schoolsResult.error) throw schoolsResult.error;
   if (logsResult.error) throw logsResult.error;
+  if (connectionsResult.error) throw connectionsResult.error;
 
   const { data: students, error: studentsError } = await admin
     .from("observer_students")
@@ -88,7 +90,8 @@ async function adminOverview() {
     requests: requestsResult.data || [],
     schools: (schoolsResult.data || []).map(school => ({
       ...school,
-      students: (students || []).filter(student => student.school_id === school.id)
+      students: (students || []).filter(student => student.school_id === school.id),
+      observerConnection: (connectionsResult.data || []).find(connection => connection.school_id === school.id) || null
     })),
     syncLogs: logsResult.data || []
   };
