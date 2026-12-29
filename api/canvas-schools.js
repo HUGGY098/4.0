@@ -30,6 +30,21 @@ function decrypt(value) {
   return Buffer.concat([decipher.update(Buffer.from(encrypted, "hex")), decipher.final()]).toString("utf8");
 }
 
+function credentialEncryptionKey() {
+  const value = process.env.OBSERVER_CREDENTIALS_ENCRYPTION_KEY || "";
+  if (!/^[a-f0-9]{64}$/i.test(value)) {
+    throw new Error("Per-school Observer credential encryption is not configured.");
+  }
+  return Buffer.from(value, "hex");
+}
+
+function encryptCredential(value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", credentialEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [iv.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.toString("hex")].join(":");
+}
+
 async function getUser(req) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -64,7 +79,7 @@ async function adminOverview() {
 
   const { data: students, error: studentsError } = await admin
     .from("observer_students")
-    .select("id,school_id,user_id,pairing_status,paired_at,created_at,updated_at");
+    .select("id,school_id,user_id,pairing_status,paired_at,canvas_user_id,canvas_display_name,identity_verified_at,created_at,updated_at");
   if (studentsError) throw studentsError;
 
   return {
@@ -213,6 +228,53 @@ export default async function handler(req, res) {
     }
 
     if (!isAdmin(user)) return res.status(403).json({ error: "Admin access is required." });
+
+    if (action === "save_observer_credentials") {
+      const schoolId = cleanText(body.schoolId, 36);
+      const username = cleanText(body.username, 254);
+      const password = String(body.password || "");
+      if (!UUID.test(schoolId)) return res.status(400).json({ error: "A valid school is required." });
+      if (!username || username.length > 254 || !password || password.length > 1024) {
+        return res.status(400).json({ error: "Enter the Observer username and password." });
+      }
+      const { data: school, error: schoolError } = await admin.from("schools")
+        .select("id,connection_status").eq("id", schoolId).maybeSingle();
+      if (schoolError) throw schoolError;
+      if (!school || school.connection_status === "rejected") return res.status(404).json({ error: "School not found or not eligible for setup." });
+      const payload = {
+        school_id: schoolId,
+        encrypted_username: encryptCredential(username),
+        encrypted_password: encryptCredential(password),
+        credential_status: "stored",
+        last_error_code: null,
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await admin.from("observer_connections").upsert(payload, { onConflict: "school_id" });
+      if (error) throw error;
+      return res.status(200).json({ saved: true, credentialStatus: "stored" });
+    }
+
+    if (action === "verify_student_identity") {
+      const studentId = cleanText(body.studentId, 36);
+      const canvasUserId = Number(body.canvasUserId);
+      const displayName = cleanText(body.canvasDisplayName, 180);
+      if (!UUID.test(studentId) || !Number.isSafeInteger(canvasUserId) || canvasUserId <= 0 || !displayName) {
+        return res.status(400).json({ error: "Enter the numeric Canvas user ID and the student's displayed name." });
+      }
+      const { data: student, error: studentError } = await admin.from("observer_students")
+        .select("id,school_id,pairing_status").eq("id", studentId).maybeSingle();
+      if (studentError) throw studentError;
+      if (!student || student.pairing_status !== "paired") return res.status(404).json({ error: "Only paired students can have their Canvas identity verified." });
+      const { error } = await admin.from("observer_students").update({
+        canvas_user_id: canvasUserId,
+        canvas_display_name: displayName,
+        identity_verified_at: new Date().toISOString(),
+        identity_verified_by: user.id,
+        updated_at: new Date().toISOString()
+      }).eq("id", studentId);
+      if (error) throw error;
+      return res.status(200).json({ verified: true });
+    }
 
     if (action === "admin_overview") {
       return res.status(200).json(await adminOverview());
