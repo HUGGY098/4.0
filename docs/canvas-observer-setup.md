@@ -28,7 +28,6 @@ Add these variables:
 - `ADMIN_USER_IDS`: optional comma-separated Supabase Auth user UUIDs allowed to use `/admin/schools`. Either allowlist can be used; the server checks both.
 - `OBSERVER_PAIRING_ENCRYPTION_KEY`: a dedicated 32-byte key encoded as 64 hexadecimal characters. Generate locally with `openssl rand -hex 32`.
 - `OBSERVER_CREDENTIALS_ENCRYPTION_KEY`: a separate dedicated 32-byte key encoded as 64 hexadecimal characters for each school’s Observer username/password encryption. Generate locally with `openssl rand -hex 32`. Never reuse the pairing-code or Canvas API-token key.
-- `CRON_SECRET`: a long random secret used to authenticate the scheduled daily job. Generate locally with `openssl rand -hex 32`.
 - `OBSERVER_WORKER_SECRET`: a separate long random secret used by the worker configuration endpoint and to sign short-lived, student-specific ingestion leases. Generate locally with `openssl rand -hex 32`. Store the same value as a Vercel environment variable and as a GitHub Actions repository secret named `OBSERVER_WORKER_SECRET`. Never put it in frontend code or source control.
 
 Do not reuse `CANVAS_ENCRYPTION_KEY`; the Observer pairing-code storage uses its own key. Do not put secret values in source control or chat. Redeploy after setting the variables.
