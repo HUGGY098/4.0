@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { BookOpen, CalendarClock, ClipboardList, FileCheck2, GraduationCap, RefreshCw, Search } from "lucide-react";
+import { BookOpen, CalendarClock, ClipboardList, FileCheck2, GraduationCap, RefreshCw, Search, UploadCloud } from "lucide-react";
+import { readCanvasLearningContent } from "../../scripts/canvas-observer/learning-content-reader.js";
 import { supabase } from "../lib/supabase";
 
 const FILTERS = [
@@ -51,6 +52,12 @@ export default function CanvasLearning() {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [showUnpublished, setShowUnpublished] = useState(false);
+  const [courseUrl, setCourseUrl] = useState("");
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [preview, setPreview] = useState([]);
+  const [diagnostics, setDiagnostics] = useState([]);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -78,6 +85,63 @@ export default function CanvasLearning() {
     FILTERS.map(option => [option.id, option.id === "all" ? items.length : items.filter(item => item.kind === option.id).length])
   ), [items]);
 
+  async function prepareImport() {
+    setError("");
+    setImportNotice("");
+    setPreview([]);
+    setDiagnostics([]);
+    if (!selectedFile) return setError("Choose a saved Canvas HTML page first.");
+    if (selectedFile.size > 5 * 1024 * 1024) return setError("The HTML file must be 5 MB or smaller.");
+    let parsedUrl;
+    try { parsedUrl = new URL(courseUrl); }
+    catch { return setError("Enter the Canvas page URL, starting with https://."); }
+    if (parsedUrl.protocol !== "https:" || !/\\/courses\\/\\d+/.test(parsedUrl.pathname) || parsedUrl.username || parsedUrl.password) {
+      return setError("Use the HTTPS Canvas course or weekly-page URL, without sign-in details or query parameters.");
+    }
+    try {
+      const html = await selectedFile.text();
+      const document = new DOMParser().parseFromString(html, "text/html");
+      const result = readCanvasLearningContent(document, parsedUrl.toString());
+      const extracted = [
+        ...result.assignments,
+        ...result.assessments,
+        ...result.tasks,
+        ...result.studyTopics,
+        ...result.classActivities
+      ];
+      setPreview(extracted);
+      setDiagnostics(result.diagnostics || []);
+      if (!extracted.length) setImportNotice("No supported items were found. This page may use a layout that needs another parser rule.");
+      else setImportNotice(`Found ${extracted.length} learning items. Review the categories before importing.`);
+    } catch {
+      setError("Couldn't read that HTML file. Try saving the Canvas page again.");
+    }
+  }
+
+  async function saveImport() {
+    if (!preview.length) return;
+    setImporting(true);
+    setError("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Please sign in again.");
+      const response = await fetch("/api/canvas-learning-items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ items: preview })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Import failed.");
+      setImportNotice(`Saved ${result.saved} items. Added ${result.calendarEventsCreated || 0} dated items to your schedule.`);
+      setPreview([]);
+      await load();
+    } catch (err) {
+      setError(err.message || "Couldn't save Canvas learning content.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   return (
     <main className="mx-auto w-full max-w-5xl px-5 py-8 md:px-8">
       <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
@@ -94,6 +158,27 @@ export default function CanvasLearning() {
       </header>
 
       {error && <div role="alert" className="mb-5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm">{error}</div>}
+
+      <section className="mb-5 rounded-2xl border border-border bg-card p-5">
+        <div className="mb-3 flex items-center gap-2"><UploadCloud className="size-5 text-primary" /><h2 className="font-semibold">Import a saved Canvas page</h2></div>
+        <p className="mb-4 text-sm text-muted-foreground">Choose a saved course or weekly-agenda HTML file. The file is parsed locally in your browser; only the extracted learning items are sent to 4.0.</p>
+        <label className="mb-2 block text-xs font-medium" htmlFor="canvas-page-url">Canvas page URL (HTTPS, without query parameters)</label>
+        <input id="canvas-page-url" value={courseUrl} onChange={event => setCourseUrl(event.target.value)} placeholder="https://your-school.instructure.com/courses/123/pages/weekly-agenda" className="mb-3 w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm" />
+        <label className="mb-2 block text-xs font-medium" htmlFor="canvas-html-file">Saved Canvas HTML file</label>
+        <input id="canvas-html-file" type="file" accept=".html,.htm,text/html" onChange={event => { setSelectedFile(event.target.files?.[0] || null); setPreview([]); setImportNotice(""); }} className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-muted file:px-3 file:py-2" />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={prepareImport} disabled={!selectedFile || !courseUrl.trim()} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Read page and preview</button>
+          {preview.length > 0 && <button onClick={saveImport} disabled={importing} className="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{importing ? "Importing..." : `Import ${preview.length} items`}</button>}
+        </div>
+        {importNotice && <p className="mt-3 text-sm text-emerald-700">{importNotice}</p>}
+        {diagnostics.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Parser notes: {diagnostics.join(", ").replaceAll("_", " ")}</p>}
+        {preview.length > 0 && <div className="mt-4 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-border p-3">
+          <p className="mb-2 text-xs font-semibold text-muted-foreground">Preview — check the categories before importing</p>
+          {preview.map((item, index) => <div key={`${item.kind}-${index}`} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span>{item.title}</span><span className="rounded-full bg-muted px-2 py-1 text-xs">{KIND_LABELS[item.kind] || item.kind}</span>
+          </div>)}
+        </div>}
+      </section>
 
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <Metric icon={ClipboardList} label="Assignments & homework" value={items.filter(item => ["assignment", "task"].includes(item.kind)).length} />
