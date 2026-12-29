@@ -54,10 +54,11 @@ export default async function handler(req, res) {
     const body = req.body || {};
     const schoolId = clean(body.schoolId, 36);
     const studentUserId = clean(body.studentUserId, 36);
+    const canvasUserId = validPositiveId(body.canvasUserId);
     const assignments = body.assignments;
 
-    if (!UUID.test(schoolId) || !UUID.test(studentUserId)) {
-      return res.status(400).json({ error: "A valid schoolId and studentUserId are required." });
+    if (!UUID.test(schoolId) || !UUID.test(studentUserId) || !canvasUserId) {
+      return res.status(400).json({ error: "A valid schoolId, studentUserId, and verified numeric canvasUserId are required." });
     }
     if (!Array.isArray(assignments) || assignments.length > MAX_ASSIGNMENTS) {
       return res.status(400).json({ error: `Send an assignments array with no more than ${MAX_ASSIGNMENTS} records.` });
@@ -75,13 +76,13 @@ export default async function handler(req, res) {
 
     const { data: pairing, error: pairingError } = await admin
       .from("observer_students")
-      .select("id,pairing_status")
+      .select("id,pairing_status,canvas_user_id,identity_verified_at")
       .eq("school_id", schoolId)
       .eq("user_id", studentUserId)
       .maybeSingle();
     if (pairingError) throw pairingError;
-    if (!pairing || pairing.pairing_status !== "paired") {
-      return res.status(403).json({ error: "This student does not have a verified Observer pairing for this school." });
+    if (!pairing || pairing.pairing_status !== "paired" || !pairing.identity_verified_at || Number(pairing.canvas_user_id) !== canvasUserId) {
+      return res.status(403).json({ error: "The Canvas identity does not match this student’s verified pairing for this school." });
     }
 
     let imported = 0;
@@ -155,6 +156,7 @@ export default async function handler(req, res) {
       success: true,
       schoolId,
       studentUserId,
+      canvasUserId,
       received: assignments.length,
       imported,
       updated,
