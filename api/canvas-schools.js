@@ -203,9 +203,9 @@ export default async function handler(req, res) {
       if (error) throw error;
       const { data: pairing, error: pairingError } = await admin.from("observer_students")
         .select("pairing_status,paired_at,schools(name,connection_status)")
-        .eq("user_id", user.id).maybeSingle();
+        .eq("user_id", user.id).order("created_at", { ascending: false });
       if (pairingError) throw pairingError;
-      return res.status(200).json({ requests: data || [], pairing });
+      return res.status(200).json({ requests: data || [], pairings: pairing || [], pairing: (pairing || [])[0] || null });
     }
 
     if (action === "submit_pairing_code") {
@@ -224,7 +224,7 @@ export default async function handler(req, res) {
       const { error } = await admin.from("observer_students").upsert({
         school_id: schoolId, user_id: user.id, encrypted_pairing_code: encrypt(pairingCode),
         pairing_status: "code_submitted", updated_at: new Date().toISOString()
-      }, { onConflict: "user_id" });
+      }, { onConflict: "school_id,user_id" });
       if (error) throw error;
       return res.status(200).json({ submitted: true, message: "Your pairing code was securely submitted for school setup." });
     }
