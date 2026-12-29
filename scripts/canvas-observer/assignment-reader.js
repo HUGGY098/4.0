@@ -1,7 +1,7 @@
 const ASSIGNMENT_PATH = /\/courses\/(\d+)\/assignments\/(\d+)(?:\/(?:submissions|edit))?(?:[/?#]|$)/i;
 
 function cleanText(value, max = 500) {
-  return String(value ?? "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim().slice(0, max);
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 export function parseCanvasAssignmentUrl(href, baseUrl) {
@@ -35,7 +35,7 @@ export function normalizeAssignmentCandidate(candidate) {
   const assignmentId = Number(candidate?.canvasAssignmentId);
   const rawDueAt = candidate?.dueAt ? String(candidate.dueAt).trim() : "";
   const dueDate = rawDueAt ? new Date(rawDueAt) : null;
-  const hasOffset = /(?:[zZ]|[+-]\\d{2}:?\\d{2})$/.test(rawDueAt);
+  const hasOffset = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(rawDueAt);
   const dueAt = dueDate && !Number.isNaN(dueDate.getTime()) && hasOffset
     ? dueDate.toISOString()
     : null;
