@@ -11,6 +11,8 @@ import Chat from "./pages/chat";
 import Memory from "./pages/memory";
 import CanvasSchool from "./pages/canvas";
 import AdminSchools from "./pages/admin-schools";
+import AdminLogin from "./pages/admin-login";
+import AdminProtectedRoute from "./components/AdminProtectedRoute";
 
 import Login from "./pages/Login";
 import Register from "./pages/register";
@@ -21,6 +23,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/admin/login" element={<AdminLogin />} />
+      <Route path="/admin/schools" element={<AdminProtectedRoute><AdminSchools /></AdminProtectedRoute>} />
       <Route path="/register" element={<Register />} />
       <Route path="/google-sync" element={<ProtectedRoute><GoogleSync /></ProtectedRoute>} />
       <Route
@@ -36,7 +40,6 @@ function AppRoutes() {
         <Route path="chat" element={<Chat />} />
         <Route path="memory" element={<Memory />} />
         <Route path="canvas" element={<CanvasSchool />} />
-        <Route path="admin/schools" element={<AdminSchools />} />
       </Route>
       <Route path="*" element={<PageNotFound />} />
     </Routes>
