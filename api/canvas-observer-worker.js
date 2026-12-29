@@ -39,7 +39,7 @@ function createLease(schoolId, studentUserId, canvasUserId) {
     schoolId,
     studentUserId,
     canvasUserId: Number(canvasUserId),
-    exp: Math.floor(Date.now() / 1000) + 30 * 60
+    exp: Math.floor(Date.now() / 1000) + 2 * 60 * 60
   })).toString("base64url");
   const signature = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
   return payload + "." + signature;
