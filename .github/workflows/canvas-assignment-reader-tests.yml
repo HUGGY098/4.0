@@ -32,3 +32,7 @@ jobs:
         run: |
           node --test scripts/canvas-observer/assignment-reader.test.js
           node --test scripts/canvas-observer/learning-content-reader.test.js
+      - name: Install dependencies
+        run: npm ci
+      - name: Build application
+        run: npm run build
