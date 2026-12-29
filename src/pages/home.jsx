@@ -231,6 +231,20 @@ export default function Home() {
 
 
         <Panel
+          title="Assignments & study material"
+          to="/learning"
+          action="Open learning hub"
+        >
+          <div className="rounded-xl bg-accent p-4 text-sm">
+            Review Canvas assignments, quizzes, homework, and topics to study in one place.
+            <Link to="/learning" className="mt-4 inline-flex items-center gap-1 text-primary">
+              Open learning hub <ArrowRight className="size-4"/>
+            </Link>
+          </div>
+        </Panel>
+
+
+        <Panel
           title="Ask 4.0"
           to="/chat"
           action="Open chat"
