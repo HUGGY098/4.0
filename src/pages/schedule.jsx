@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 
 import AddEventDialog from "../components/Schedule/AddEventDialog";
-import CanvasSyncDialog from "../components/Schedule/CanvasSyncDialog";
 import { Button } from "../components/ui/button";
 
 const typeColors = {
@@ -75,7 +74,6 @@ export default function Schedule() {
   const [loading, setLoading] = useState(true);
   const [grouping, setGrouping] = useState("time");
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [syncOpen, setSyncOpen] = useState(false);
   const [pageError, setPageError] = useState("");
   const [updatingIds, setUpdatingIds] = useState([]);
 
@@ -316,15 +314,6 @@ export default function Schedule() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setSyncOpen(true)}
-          >
-            <GraduationCap className="mr-2 size-4" />
-            Canvas
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
             onClick={load}
             disabled={loading}
           >
@@ -476,11 +465,6 @@ export default function Schedule() {
         onCreated={handleCreated}
       />
 
-      <CanvasSyncDialog
-        open={syncOpen}
-        onOpenChange={setSyncOpen}
-        onSynced={load}
-      />
     </div>
   );
 }
