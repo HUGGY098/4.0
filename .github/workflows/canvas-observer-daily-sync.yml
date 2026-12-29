@@ -1,0 +1,41 @@
+name: Canvas Observer daily sync
+
+on:
+  schedule:
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canvas-observer-daily-sync
+  cancel-in-progress: false
+
+jobs:
+  observer-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FOUR_POINT_O_BASE_URL: https://4-0-iota.vercel.app
+      OBSERVER_WORKER_SECRET: ${{ secrets.OBSERVER_WORKER_SECRET }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Install isolated browser automation dependency
+        run: npm install --no-save playwright
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run authorized Observer sync
+        run: node scripts/canvas-observer/observer-worker.js
