@@ -12,7 +12,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const KINDS = new Set(["assignment", "assessment", "task", "study_topic", "class_activity"]);
 
 function clean(value, max = 1000) {
-  return String(value ?? "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim().slice(0, max);
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 function positiveId(value) {
@@ -21,7 +21,7 @@ function positiveId(value) {
 }
 
 function dateValue(value) {
-  if (typeof value !== "string" || !value.trim() || !/(?:[zZ]|[+-]\\d{2}:?\\d{2})$/.test(value)) return null;
+  if (typeof value !== "string" || !value.trim() || !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(value)) return null;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
@@ -60,7 +60,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const claims = verifyLease(req.headers.authorization?.replace(/^Bearer\\s+/i, ""));
+    const claims = verifyLease(req.headers.authorization?.replace(/^Bearer\s+/i, ""));
     if (!claims) return res.status(401).json({ error: "A valid, unexpired student sync lease is required." });
 
     const body = req.body || {};
