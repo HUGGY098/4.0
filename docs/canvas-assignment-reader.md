@@ -24,7 +24,7 @@ Each record preserves source text and section context. The parser does not infer
 - Text under a Study / Review / Learning Objectives heading is study material.
 - Text under an In Class / Classwork / Agenda heading is a classroom activity, not automatically homework.
 - An ordinary day heading or arbitrary paragraph is not enough to create an assignment.
-- Duplicate linked resources are de-duplicated by resource type and Canvas resource ID.
+- Duplicate linked resources are de-duplicated by resource type and Canvas resource ID. Stored import keys include the school scope so identical Canvas IDs at different schools do not collide.
 
 These are conservative first-pass rules. Teacher-created pages vary. If a course uses different headings or a table layout the parser does not recognize, it should return diagnostics rather than inventing tasks or study topics. Add sanitized synthetic fixtures and tests before adding support for another layout.
 
@@ -46,9 +46,9 @@ The migration sequence for the learning hub is:
 1. `202612290002_canvas_learning_items.sql` creates user-scoped persistent records for all five kinds.
 2. `202612290003_canvas_learning_event_links.sql` adds the optional link to a 4.0 schedule event.
 
-Apply these after the existing school onboarding and multi-school foundation migrations. The API route `/api/canvas-learning-items` requires a signed-in 4.0 user and always scopes reads/writes to that authenticated user. It does not accept a client-supplied `user_id`. When a record is an explicitly dated, published assignment, assessment, or homework task, it creates or updates a linked 4.0 schedule event. Study topics and class activities remain in the learning hub rather than becoming calendar deadlines.
+Apply these after the existing school onboarding and multi-school foundation migrations. The API route `/api/canvas-learning-items` requires a signed-in 4.0 user and always scopes reads/writes to that authenticated user. It does not accept a client-supplied `user_id`. Published assignments, assessments, and homework tasks create or update linked 4.0 schedule events. If a task has no reliable date, it is still added under **No date set** rather than being assigned an invented deadline. Unpublished resources are not added as active calendar work. Study topics are shown inside Schedule, grouped by course; class activities are retained as learning records but are not turned into calendar deadlines.
 
-The existing `/schedule` page displays the Canvas import preview directly alongside the calendar. There is no separate learning page. The selected HTML file is parsed in the browser; the raw page HTML is not sent to the server. The user supplies the clean HTTPS Canvas course/page URL so same-origin Canvas resource links can be recognized. Only extracted structured items are submitted to the authenticated API.
+The existing `/schedule` page displays the Canvas import preview directly alongside the calendar. There is no separate learning page or dashboard destination. The selected HTML file is parsed in the browser; the raw page HTML is not sent to the server. The user supplies the clean HTTPS Canvas course/page URL so same-origin Canvas resource links can be recognized. Only extracted structured items are submitted to the authenticated API.
 
 ## Current limitations
 
