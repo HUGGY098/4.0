@@ -160,7 +160,7 @@ export default async function handler(req, res) {
         title: item.title,
         type: item.kind === "assessment" ? "exam" : "assignment",
         course: item.course_name || "",
-        due_time: item.due_at,
+        end_time: item.due_at,
         source: "canvas",
         importance_score: 5
       };
@@ -172,7 +172,7 @@ export default async function handler(req, res) {
             title: eventPayload.title,
             type: eventPayload.type,
             course: eventPayload.course,
-            due_time: eventPayload.due_time,
+            end_time: eventPayload.end_time,
             source: "canvas"
           })
           .eq("id", eventId).eq("user_id", user.id);
