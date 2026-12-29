@@ -29,7 +29,7 @@ Add these variables:
 
 Do not reuse `CANVAS_ENCRYPTION_KEY`; the Observer pairing-code storage uses its own key. Do not put secret values in source control or chat. Redeploy after setting the variables.
 
-To authorize an existing account, add its email to `ADMIN_EMAILS` (or its Supabase Auth user UUID to `ADMIN_USER_IDS`) in Vercel. The account must already exist in Supabase Authentication → Users and must sign in with its existing credentials. Redeploy after changing environment variables. Do not add a public sign-up flow for administrators.
+To authorize an existing account, add its email to `ADMIN_EMAILS` (or its Supabase Auth user UUID to `ADMIN_USER_IDS`) in Vercel. The requested owner email `hghayagrivag@gmail.com` is also included in the server-side allowlist. The account must already exist in Supabase Authentication → Users and must sign in with its existing credentials. Redeploy after changing environment variables. Do not add a public sign-up flow for administrators.
 
 ## Current workflow
 
