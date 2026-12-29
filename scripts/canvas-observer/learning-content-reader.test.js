@@ -74,3 +74,28 @@ test("returns clear diagnostics for a page with no supported content", () => {
   assert.deepEqual(result.assessments, []);
   assert.ok(result.diagnostics.includes("no_explicit_study_sections_found"));
 });
+
+test("preserves weekly agenda day labels and informal due wording", () => {
+  const result = normalizeLearningItem({
+    title: "Book Club Part 4",
+    kind: "task",
+    day: "Thursday",
+    dueText: "due BOC Friday",
+    section: "Homework",
+    sourceText: "Book Club Part 4 — due BOC Friday"
+  });
+  assert.equal(result.item.day, "Thursday");
+  assert.equal(result.item.dueText, "due BOC Friday");
+  assert.equal(result.item.needsReview, true);
+});
+
+test("keeps unpublished assessments distinct from active calendar work", () => {
+  const result = normalizeLearningItem({
+    title: "Stem Quiz 5",
+    kind: "assessment",
+    published: false,
+    dueAt: "2027-01-08T09:00:00-06:00"
+  });
+  assert.equal(result.item.kind, "assessment");
+  assert.equal(result.item.published, false);
+});
