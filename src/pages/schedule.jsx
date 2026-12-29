@@ -209,6 +209,16 @@ export default function Schedule() {
     }
   };
 
+  const studyTopicsByCourse = useMemo(() => {
+    const groups = new Map();
+    for (const item of learningItems.filter((entry) => entry.kind === "study_topic")) {
+      const course = item.course_name || "Course not specified";
+      if (!groups.has(course)) groups.set(course, []);
+      groups.get(course).push(item);
+    }
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [learningItems]);
+
   const grouped = useMemo(() => {
     const now = new Date();
 
@@ -547,14 +557,24 @@ export default function Schedule() {
       )}
 
 
-      {learningItems.some(item => item.kind === "study_topic") && (
+      {studyTopicsByCourse.length > 0 && (
         <section className="mb-6 rounded-2xl border border-border bg-card p-5">
-          <div className="mb-3 flex items-center gap-2"><BookOpen className="size-5 text-emerald-600" /><h2 className="font-semibold">Study topics from Canvas</h2></div>
-          <div className="space-y-2">
-            {learningItems.filter(item => item.kind === "study_topic").map(item => (
-              <div key={item.id} className="rounded-lg bg-muted/50 px-3 py-2">
-                <p className="text-sm font-medium">{item.title}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{item.course_name || "Course not specified"}{item.section ? " · " + item.section : ""}</p>
+          <div className="mb-3 flex items-center gap-2">
+            <BookOpen className="size-5 text-emerald-600" />
+            <h2 className="font-semibold">Study topics from Canvas</h2>
+          </div>
+          <div className="space-y-4">
+            {studyTopicsByCourse.map(([courseName, topics]) => (
+              <div key={courseName}>
+                <h3 className="mb-2 text-sm font-semibold">{courseName}</h3>
+                <div className="space-y-2">
+                  {topics.map(item => (
+                    <div key={item.id} className="rounded-lg bg-muted/50 px-3 py-2">
+                      <p className="text-sm font-medium">{item.title}</p>
+                      {item.section && <p className="mt-1 text-xs text-muted-foreground">{item.section}</p>}
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </div>
