@@ -96,9 +96,9 @@ async function signInAsParent(page, school, credentials) {
       url: location.origin + location.pathname,
       title: document.title,
       readyState: document.readyState,
-      bodyText: String(document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 900),
+      bodyText: String(document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 900),
       links: [...document.querySelectorAll('a[href]')].slice(0, 30).map(link => ({
-        text: String(link.innerText || link.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 100),
+        text: String(link.innerText || link.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 100),
         hrefPath: link.pathname,
         visible: link.getClientRects().length > 0
       })),
@@ -113,85 +113,108 @@ async function signInAsParent(page, school, credentials) {
     console.error("Canvas login checkpoint:", JSON.stringify(snapshot));
   };
 
+  const usernameSelectors = [
+    "#pseudonym_session_unique_id",
+    "input[name='pseudonym_session[unique_id]']",
+    "#username"
+  ];
+  const passwordSelectors = [
+    "#pseudonym_session_password",
+    "input[name='pseudonym_session[password]']",
+    "#password"
+  ];
+  const firstVisible = async selectors => {
+    for (const selector of selectors) {
+      const locator = page.locator(selector).first();
+      if (await locator.isVisible().catch(() => false)) return locator;
+    }
+    return null;
+  };
+  const hasDirectLoginForm = async () =>
+    Boolean(await firstVisible(usernameSelectors)) && Boolean(await firstVisible(passwordSelectors));
+
   await checkpoint("initial_login_route");
 
-  // A Parent registration page may offer an existing-account link.
-  // Match the exact observed same-domain login destination.
-  const existingAccountLink = page.locator('a[href="/login/canvas"]').filter({
-    hasText: "Log in"
-  }).first();
-  const linkCount = await page.locator('a[href="/login/canvas"]').count();
-  const linkVisible = await existingAccountLink.isVisible().catch(() => false);
-  console.error("Canvas existing-account link:", JSON.stringify({ count: linkCount, visible: linkVisible }));
+  // Some districts land directly on the standard Canvas username/password form.
+  // Use it as-is; only follow Parent-specific navigation when no login form exists.
+  let directLoginForm = await hasDirectLoginForm();
+  console.error("Canvas direct login form:", JSON.stringify({ found: directLoginForm }));
 
-  if (linkVisible) {
-    const href = await existingAccountLink.getAttribute("href");
-    if (!href) throw new Error("unsupported_parent_login");
-    const loginUrl = new URL(href, page.url());
-    if (loginUrl.hostname !== school.canvasDomain || loginUrl.protocol !== "https:") {
-      throw new Error("external_login_flow_blocked");
-    }
-    await checkpoint("before_existing_account_click");
-    await existingAccountLink.click({ timeout: 10000 });
-    await page.waitForURL(url => url.hostname === school.canvasDomain && url.pathname === "/login/canvas", { timeout: 10000 }).catch(() => {});
-    await page.waitForLoadState("domcontentloaded").catch(() => {});
-    await page.waitForTimeout(750);
-    await checkpoint("after_existing_account_click");
-  } else {
-    // Retain support for schools that present a direct Parent login choice.
-    const controlSelector = 'a, button, [role="link"], [role="button"]';
-    let parentControl = null;
-    for (const frame of page.frames()) {
-      const controls = frame.locator(controlSelector);
-      const candidates = await controls.evaluateAll(elements => elements.map((element, index) => {
-        const style = getComputedStyle(element);
-        const label = [
-          element.innerText,
-          element.getAttribute("aria-label"),
-          element.getAttribute("title")
-        ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-        return {
-          index,
-          label,
-          visible: element.getClientRects().length > 0 &&
-            style.visibility !== "hidden" && style.display !== "none"
-        };
-      }).filter(item => item.visible && /parent/i.test(item.label)));
-      if (candidates.length) {
-        parentControl = { frame, index: candidates[0].index };
-        break;
+  if (!directLoginForm) {
+    const existingAccountLink = page.locator('a[href="/login/canvas"]').filter({
+      hasText: "Log in"
+    }).first();
+    const linkCount = await page.locator('a[href="/login/canvas"]').count();
+    const linkVisible = await existingAccountLink.isVisible().catch(() => false);
+    console.error("Canvas existing-account link:", JSON.stringify({ count: linkCount, visible: linkVisible }));
+
+    if (linkVisible) {
+      const href = await existingAccountLink.getAttribute("href");
+      if (!href) throw new Error("unsupported_parent_login");
+      const loginUrl = new URL(href, page.url());
+      if (loginUrl.hostname !== school.canvasDomain || loginUrl.protocol !== "https:") {
+        throw new Error("external_login_flow_blocked");
       }
+      await checkpoint("before_existing_account_click");
+      await existingAccountLink.click({ timeout: 10000 });
+      await page.waitForURL(url => url.hostname === school.canvasDomain && url.pathname === "/login/canvas", { timeout: 10000 }).catch(() => {});
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
+      await page.waitForTimeout(750);
+      await checkpoint("after_existing_account_click");
+    } else {
+      // Retain support for schools that explicitly present a Parent login choice.
+      const controlSelector = 'a, button, [role="link"], [role="button"]';
+      let parentControl = null;
+      for (const frame of page.frames()) {
+        const controls = frame.locator(controlSelector);
+        const candidates = await controls.evaluateAll(elements => elements.map((element, index) => {
+          const style = getComputedStyle(element);
+          const label = [
+            element.innerText,
+            element.getAttribute("aria-label"),
+            element.getAttribute("title")
+          ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+          return {
+            index,
+            label,
+            visible: element.getClientRects().length > 0 &&
+              style.visibility !== "hidden" && style.display !== "none"
+          };
+        }).filter(item => item.visible && /parent/i.test(item.label)));
+        if (candidates.length) {
+          parentControl = { frame, index: candidates[0].index };
+          break;
+        }
+      }
+      if (!parentControl) {
+        await checkpoint("no_parent_control_found");
+        throw new Error("unsupported_parent_login");
+      }
+      await checkpoint("before_parent_control_click");
+      await parentControl.frame.locator(controlSelector).nth(parentControl.index).click();
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
+      await page.waitForTimeout(750);
+      await checkpoint("after_parent_control_click");
     }
-    if (!parentControl) {
-      await checkpoint("no_parent_control_found");
-      throw new Error("unsupported_parent_login");
-    }
-    await checkpoint("before_parent_control_click");
-    await parentControl.frame.locator(controlSelector).nth(parentControl.index).click();
-    await page.waitForLoadState("domcontentloaded").catch(() => {});
-    await page.waitForTimeout(750);
-    await checkpoint("after_parent_control_click");
   }
 
-  const username = page.locator("#pseudonym_session_unique_id, input[name='pseudonym_session[unique_id]']").first();
-  const password = page.locator("#pseudonym_session_password, input[name='pseudonym_session[password]']").first();
-  try {
-    await username.waitFor({ state: "visible", timeout: 10000 });
-    await password.waitFor({ state: "visible", timeout: 10000 });
-  } catch {
+  const username = await firstVisible(usernameSelectors);
+  const password = await firstVisible(passwordSelectors);
+  if (!username || !password) {
     await checkpoint("expected_canvas_login_fields_not_found");
     throw new Error(stopCode(page) || "unsupported_parent_login");
   }
 
   await checkpoint("canvas_login_fields_found");
   const formAction = await username.evaluate(input => input.form?.action || location.href);
-  if (new URL(formAction).hostname !== school.canvasDomain) {
+  const parsedFormAction = new URL(formAction, page.url());
+  if (parsedFormAction.protocol !== "https:" || parsedFormAction.hostname !== school.canvasDomain) {
     throw new Error("external_login_flow_blocked");
   }
 
   await username.fill(credentials.username);
   await password.fill(credentials.password);
-  const submit = page.locator("form:has(#pseudonym_session_password) button[type='submit'], form:has(input[name='pseudonym_session[password]']) button[type='submit']").first();
+  const submit = username.locator("xpath=ancestor::form[1]").locator("button[type='submit'], input[type='submit']").first();
   if (!(await submit.isVisible().catch(() => false))) throw new Error("unsupported_parent_login");
   await submit.click();
   await page.waitForLoadState("domcontentloaded").catch(() => {});
