@@ -265,26 +265,42 @@ async function selectObservedStudentWithPicker(page, canvasUserId, selector) {
         // Record only structural metadata and a boolean identity match.
         // Never emit student names, raw Canvas IDs, or input values.
         const pickerDiagnostics = await selector.evaluate((element, wanted) => {
-          const root = element.closest("label")?.parentElement?.parentElement || element.parentElement;
-          const scope = root?.parentElement || document.body;
-          const candidates = [...scope.querySelectorAll(
-            '[role="option"], [role="listbox"], [data-user-id], [role="menuitem"], option'
-          )].slice(0, 40);
+          const controlsId = element.getAttribute("aria-controls");
+          const controlledElement = controlsId ? document.getElementById(controlsId) : null;
+          const labelledBy = element.getAttribute("aria-labelledby");
+          const nearby = element.parentElement?.parentElement || element.parentElement;
+          const scopes = [
+            ["aria_controls", controlledElement],
+            ["nearby_container", nearby],
+            ["document", document.body]
+          ].filter(([, node]) => Boolean(node));
+          const summarize = (node) => {
+            const candidates = [...node.querySelectorAll(
+              '[role="option"], [role="listbox"], [data-user-id], [role="menuitem"], option, [id]'
+            )].slice(0, 60);
+            return {
+              textExcerpt: (node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 500),
+              candidateCount: candidates.length,
+              candidates: candidates.map(item => ({
+                tag: item.tagName.toLowerCase(),
+                role: item.getAttribute("role"),
+                testId: item.getAttribute("data-testid"),
+                visible: Boolean(item.getClientRects().length),
+                selected: item.getAttribute("aria-selected"),
+                hasUserIdAttribute: item.hasAttribute("data-user-id"),
+                matchesRequestedIdentity: item.getAttribute("data-user-id") === wanted,
+                hasValueAttribute: item.hasAttribute("value"),
+                matchesRequestedValue: item.getAttribute("value") === wanted,
+                idPresent: Boolean(item.id)
+              }))
+            };
+          };
           return {
             expanded: element.getAttribute("aria-expanded"),
-            controlsPresent: Boolean(element.getAttribute("aria-controls")),
-            candidateCount: candidates.length,
-            candidates: candidates.map(item => ({
-              tag: item.tagName.toLowerCase(),
-              role: item.getAttribute("role"),
-              testId: item.getAttribute("data-testid"),
-              visible: Boolean(item.getClientRects().length),
-              selected: item.getAttribute("aria-selected"),
-              hasUserIdAttribute: item.hasAttribute("data-user-id"),
-              matchesRequestedIdentity: item.getAttribute("data-user-id") === wanted,
-              hasValueAttribute: item.hasAttribute("value"),
-              matchesRequestedValue: item.getAttribute("value") === wanted
-            }))
+            controlsIdPresent: Boolean(controlsId),
+            controlledElementFound: Boolean(controlledElement),
+            labelledByPresent: Boolean(labelledBy),
+            scopes: scopes.map(([name, node]) => ({ name, ...summarize(node) }))
           };
         }, String(canvasUserId)).catch(() => ({ evaluationFailed: true }));
         console.error("Canvas student-picker option diagnostics:", JSON.stringify(pickerDiagnostics));
