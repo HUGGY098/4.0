@@ -527,7 +527,7 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html) 
     const doc = new DOMParser().parseFromString(html, "text/html");
     doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
     const text = String(doc.body?.innerText || doc.body?.textContent || "")
-      .replace(/\\s+/g, " ").trim().slice(0, 18000);
+      .replace(/\s+/g, " ").trim().slice(0, 18000);
     const images = [...doc.querySelectorAll("img[src]")].map(image => ({
       src: image.getAttribute("src"),
       alt: String(image.getAttribute("alt") || "").slice(0, 200)
@@ -711,9 +711,9 @@ async function collectStudentData(context, page, school, student) {
         const detail = await canvasGet(context, school.canvasDomain,
           `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
         if (!detail?.body) continue;
-        const bodyText = String(detail.body).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\\s+/g, " ");
+        const bodyText = String(detail.body).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
         const hasAgendaSignals = /homework|in class today|agenda|monday|tuesday|wednesday|thursday|friday|due today|week of/i.test(bodyText);
-        const hasEmbeddedImages = /<img\\b/i.test(detail.body);
+        const hasEmbeddedImages = /<img\b/i.test(detail.body);
         if (!hasAgendaSignals && !hasEmbeddedImages) continue;
 
         // Keep deterministic extraction as a fallback, then ask the AI to
@@ -730,7 +730,7 @@ async function collectStudentData(context, page, school, student) {
           for (const raw of aiItems) {
             const kind = ["task", "study_topic", "class_activity", "assignment", "assessment"].includes(raw.kind)
               ? raw.kind : null;
-            const title = String(raw.title || "").replace(/\\s+/g, " ").trim().slice(0, 500);
+            const title = String(raw.title || "").replace(/\s+/g, " ").trim().slice(0, 500);
             if (!kind || !title) continue;
             const item = {
               kind,
@@ -742,7 +742,7 @@ async function collectStudentData(context, page, school, student) {
               day: raw.day || null,
               section: raw.section || "AI-extracted agenda",
               sourceText: String(raw.sourceText || title).slice(0, 1000),
-              url: raw.url || `${origin}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
+              url: raw.url || `https://${school.canvasDomain}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
               published: null,
               needsReview: Boolean(raw.needsReview || (raw.dueText && !raw.dueAt))
             };
