@@ -400,12 +400,18 @@ async function runSchool(school) {
 
 async function main() {
   const { schools } = await apiJson(`${BASE_URL}/api/canvas-observer-worker?action=schools`);
+  let failedSchools = 0;
   for (const school of schools || []) {
     try {
       await runSchool(school);
     } catch (error) {
+      failedSchools++;
       console.error("School sync stopped:", error.message);
     }
+  }
+  if (failedSchools > 0) {
+    console.error(`Observer sync finished with ${failedSchools} school(s) stopped by an error.`);
+    process.exitCode = 1;
   }
 }
 
