@@ -34,7 +34,7 @@ async function saveParentLoginDiagnostics(page) {
   const frames = await Promise.all(page.frames().map(async (frame, index) => {
     try {
       return await frame.evaluate(({ index }) => {
-        const clean = value => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 1200);
+        const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 1200);
         const controls = [...document.querySelectorAll('a,button,input,[role="link"],[role="button"],[role="textbox"]')].slice(0, 100).map(element => {
           const style = getComputedStyle(element);
           const rect = element.getBoundingClientRect();
