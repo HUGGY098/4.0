@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { mkdir, writeFile } from "node:fs/promises";
 
 const BASE_URL = (process.env.FOUR_POINT_O_BASE_URL || "https://4-0-iota.vercel.app").replace(/\/$/, "");
 const WORKER_SECRET = process.env.OBSERVER_WORKER_SECRET || "";
@@ -25,6 +26,52 @@ function stopCode(page) {
   const url = page.url().toLowerCase();
   if (/saml|sso|oauth|openid|mfa|two.factor|verify/.test(url)) return "login_challenge";
   return null;
+}
+
+async function saveParentLoginDiagnostics(page) {
+  const directory = "artifacts/canvas-parent-login";
+  await mkdir(directory, { recursive: true });
+  const frames = await Promise.all(page.frames().map(async (frame, index) => {
+    try {
+      return await frame.evaluate(({ index }) => {
+        const clean = value => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 1200);
+        const controls = [...document.querySelectorAll('a,button,input,[role="link"],[role="button"],[role="textbox"]')].slice(0, 100).map(element => {
+          const style = getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return {
+            tag: element.tagName.toLowerCase(),
+            type: element.getAttribute("type"),
+            label: clean([element.innerText, element.getAttribute("aria-label"), element.getAttribute("title"), element.getAttribute("placeholder")].filter(Boolean).join(" ")).slice(0, 180),
+            visible: rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none",
+            disabled: Boolean(element.disabled),
+            hrefPath: element instanceof HTMLAnchorElement ? (element.pathname || "") : null
+          };
+        });
+        return {
+          index,
+          url: location.origin + location.pathname,
+          title: document.title,
+          readyState: document.readyState,
+          bodyText: clean(document.body?.innerText),
+          controls
+        };
+      }, { index });
+    } catch (error) {
+      return { index, frameUrl: frame.url().split("?")[0], evaluationError: String(error.message || error).slice(0, 300) };
+    }
+  }));
+  const diagnostics = {
+    capturedAt: new Date().toISOString(),
+    pageUrl: page.url().split("?")[0],
+    pageTitle: await page.title().catch(() => ""),
+    frames
+  };
+  await writeFile(`${directory}/diagnostics.json`, JSON.stringify(diagnostics, null, 2));
+  await page.screenshot({ path: `${directory}/login-page.png`, fullPage: true, animations: "disabled" }).catch(async error => {
+    diagnostics.screenshotError = String(error.message || error).slice(0, 300);
+    await writeFile(`${directory}/diagnostics.json`, JSON.stringify(diagnostics, null, 2));
+  });
+  console.error("Parent login diagnostics saved to", directory);
 }
 
 async function signInAsParent(page, school, credentials) {
@@ -74,10 +121,15 @@ async function signInAsParent(page, school, credentials) {
   } else {
     const safeLabels = [...new Set(visibleLabels)].slice(0, 25);
     console.error("Parent login option not detected", JSON.stringify({
-      url: page.url(),
+      url: page.url().split("?")[0],
       title: await page.title().catch(() => ""),
+      readyState: await page.evaluate(() => document.readyState).catch(() => "unavailable"),
+      frameCount: page.frames().length,
       visibleControls: safeLabels
     }));
+    await saveParentLoginDiagnostics(page).catch(error => {
+      console.error("Could not save Parent login diagnostics:", String(error.message || error).slice(0, 300));
+    });
     throw new Error("unsupported_parent_login");
   }
 
