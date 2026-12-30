@@ -521,6 +521,55 @@ async function extractAgendaItems(page, html, course) {
   });
 }
 
+
+async function inspectAgendaPageWithAI(context, school, course, pageInfo, html) {
+  const extracted = await context.pages()[0].evaluate(({ html }) => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
+    const text = String(doc.body?.innerText || doc.body?.textContent || "")
+      .replace(/\\s+/g, " ").trim().slice(0, 18000);
+    const images = [...doc.querySelectorAll("img[src]")].map(image => ({
+      src: image.getAttribute("src"),
+      alt: String(image.getAttribute("alt") || "").slice(0, 200)
+    })).filter(image => image.src).slice(0, 6);
+    return { text, images };
+  }, { html });
+
+  const origin = `https://${school.canvasDomain}`;
+  const images = [];
+  for (const image of extracted.images) {
+    try {
+      const url = new URL(image.src, origin);
+      if (url.protocol !== "https:" || url.hostname !== school.canvasDomain) continue;
+      const response = await context.request.get(url.toString(), { timeout: TIMEOUT });
+      if (!response.ok()) continue;
+      const type = String(response.headers()["content-type"] || "").split(";")[0].toLowerCase();
+      if (!type.startsWith("image/")) continue;
+      const bytes = await response.body();
+      if (!bytes.length || bytes.length > 1_200_000) continue;
+      images.push({
+        mimeType: type,
+        data: bytes.toString("base64"),
+        alt: image.alt
+      });
+      if (images.length >= 2) break;
+    } catch { /* Ignore inaccessible or oversized embedded images. */ }
+  }
+
+  if (!extracted.text && !images.length) return [];
+  const result = await apiJson(`${BASE_URL}/api/canvas-agenda-analyze`, {
+    method: "POST",
+    body: JSON.stringify({
+      courseName: course.name,
+      pageTitle: pageInfo.title || "",
+      sourceUrl: `${origin}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
+      contentText: extracted.text,
+      images
+    })
+  });
+  return Array.isArray(result.items) ? result.items : [];
+}
+
 async function collectStudentData(context, page, school, student) {
   await selectObservedStudent(page, student.canvasUserId, student.displayName);
   const dashboard = await canvasGet(context, school.canvasDomain,
@@ -658,18 +707,54 @@ async function collectStudentData(context, page, school, student) {
         const score = value => /agenda|weekly|week|planner|homework|calendar|today|monday|tuesday|wednesday|thursday|friday/i.test(value) ? 0 : 1;
         return score(a.title + " " + a.url) - score(b.title + " " + b.url);
       }).slice(0, 30);
-      for (const pageInfo of rankedPages) {
+      for (const pageInfo of rankedPages.slice(0, 12)) {
         const detail = await canvasGet(context, school.canvasDomain,
           `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
         if (!detail?.body) continue;
         const bodyText = String(detail.body).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\\s+/g, " ");
-        const hasAgendaSignals = /homework|in class today|agenda|monday|tuesday|wednesday|thursday|friday|due today/i.test(bodyText);
-        if (!hasAgendaSignals) continue;
+        const hasAgendaSignals = /homework|in class today|agenda|monday|tuesday|wednesday|thursday|friday|due today|week of/i.test(bodyText);
+        const hasEmbeddedImages = /<img\\b/i.test(detail.body);
+        if (!hasAgendaSignals && !hasEmbeddedImages) continue;
+
+        // Keep deterministic extraction as a fallback, then ask the AI to
+        // interpret the complete page and any embedded agenda images.
         const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
         for (const item of agenda) {
           items.push(item);
           if (item.kind === "task") stats.pageTasks++;
           if (item.kind === "study_topic") stats.studyTopics++;
+        }
+
+        try {
+          const aiItems = await inspectAgendaPageWithAI(context, school, course, pageInfo, detail.body);
+          for (const raw of aiItems) {
+            const kind = ["task", "study_topic", "class_activity", "assignment", "assessment"].includes(raw.kind)
+              ? raw.kind : null;
+            const title = String(raw.title || "").replace(/\\s+/g, " ").trim().slice(0, 500);
+            if (!kind || !title) continue;
+            const item = {
+              kind,
+              title,
+              courseName: course.name,
+              canvasCourseId: course.id,
+              dueAt: raw.dueAt || null,
+              dueText: raw.dueText || null,
+              day: raw.day || null,
+              section: raw.section || "AI-extracted agenda",
+              sourceText: String(raw.sourceText || title).slice(0, 1000),
+              url: raw.url || `${origin}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
+              published: null,
+              needsReview: Boolean(raw.needsReview || (raw.dueText && !raw.dueAt))
+            };
+            items.push(item);
+            if (kind === "task") stats.pageTasks++;
+            if (kind === "study_topic") stats.studyTopics++;
+          }
+          stats.aiPages = (stats.aiPages || 0) + 1;
+        } catch (error) {
+          console.error("Canvas agenda AI analysis skipped:", JSON.stringify({
+            course: course.name, page: pageInfo.title, reason: String(error.message || error).slice(0, 140)
+          }));
         }
       }
     } catch (error) {
