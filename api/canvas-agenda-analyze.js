@@ -7,7 +7,7 @@ function safeEqual(left, right) {
 }
 
 function clean(value, max = 18000) {
-  return String(value ?? "").replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, " ").trim().slice(0, max);
+  return String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").trim().slice(0, max);
 }
 
 export default async function handler(req, res) {
@@ -15,7 +15,7 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed." });
 
   const expected = process.env.OBSERVER_WORKER_SECRET || "";
-  const supplied = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!safeEqual(expected, supplied)) return res.status(401).json({ error: "Unauthorized Observer worker." });
   if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: "AI extraction is not configured." });
 
