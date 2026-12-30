@@ -29,7 +29,14 @@ function stopCode(page) {
 
 async function signInAsParent(page, school, credentials) {
   const origin = `https://${school.canvasDomain}`;
-  await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
+  // Canvas's standard login route is more direct than the discovery redirect.
+  // A school-specific path can be supplied by the worker configuration in future.
+  const loginPath = school.canvasLoginPath || "/login/canvas";
+  if (!loginPath.startsWith("/") || loginPath.startsWith("//") || loginPath.includes("..")) {
+    throw new Error("invalid_school_login_path");
+  }
+  await page.goto(new URL(loginPath, origin).toString(), { waitUntil: "domcontentloaded", timeout: TIMEOUT });
+  await page.waitForTimeout(2500);
 
   // Canvas login labels vary by institution. Inspect visible DOM controls directly
   // in every frame, but only activate a control whose visible text/label says Parent.
