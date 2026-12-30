@@ -127,9 +127,6 @@ async function signInAsParent(page, school, credentials) {
       frameCount: page.frames().length,
       visibleControls: safeLabels
     }));
-    await saveParentLoginDiagnostics(page).catch(error => {
-      console.error("Could not save Parent login diagnostics:", String(error.message || error).slice(0, 300));
-    });
     throw new Error("unsupported_parent_login");
   }
 
@@ -364,7 +361,16 @@ async function runSchool(school) {
     const context = await browser.newContext({ acceptDownloads: false });
     const page = await context.newPage();
     page.setDefaultTimeout(TIMEOUT);
-    await signInAsParent(page, config.school, config.credentials);
+    try {
+      await signInAsParent(page, config.school, config.credentials);
+    } catch (error) {
+      if (error.message === "unsupported_parent_login") {
+        await saveParentLoginDiagnostics(page).catch(diagnosticError => {
+          console.error("Could not save Parent login diagnostics:", String(diagnosticError.message || diagnosticError).slice(0, 300));
+        });
+      }
+      throw error;
+    }
 
     let studentsChecked = 0;
     let itemsSaved = 0;
