@@ -281,12 +281,21 @@ async function selectObservedStudentWithPicker(page, canvasUserId, displayName, 
         throw new Error("student_identity_option_missing");
       }
       const option = options.nth(matchedIndex);
-      if (await option.getAttribute("aria-selected") !== "true") await option.click();
+      if (await option.getAttribute("aria-selected") !== "true") {
+        await option.click();
+        await page.waitForTimeout(300);
+        // Reopen only if Canvas closed the menu, so the selected accessible
+        // option can be checked after the selection change.
+        if (await selector.getAttribute("aria-expanded") !== "true") {
+          await selector.click();
+          await page.getByRole("option").first().waitFor({ state: "visible", timeout: 5000 });
+        }
+      }
     }
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(300);
   const confirmed = await selector.evaluate((element, wanted) => {
     if (element.tagName.toLowerCase() === "select") {
       const option = element.selectedOptions?.[0];
