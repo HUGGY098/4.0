@@ -89,3 +89,10 @@ The worker uses the saved Observer account, selects the Parent sign-in path only
 - Administrator dashboard: `/admin/schools`
 
 Opening `/admin/schools` checks the signed-in account against the server-side admin allowlist and redirects unauthorized users to `/admin/login`. The admin sign-in page has no account-creation option. The API independently verifies admin status for every privileged action; merely knowing the URL or signing into a normal student account does not grant admin access.
+
+
+## Per-school Canvas Parent login route
+
+The migration `202612290004_canvas_login_path.sql` adds `schools.canvas_login_path`, defaulting to `/login/canvas`. The administrator dashboard lets an authorized 4.0 operator set a relative login path separately for each school. The worker opens that path on the school's configured Canvas domain, then still searches only for a visible Parent option. It never selects Staff or Student and never accepts an external hostname from this setting.
+
+FISD's confirmed Parent route is `https://fisd.instructure.com/login/canvas`, so its stored path should be `/login/canvas`. Other schools should have their own Parent route verified before enabling unattended sync. The default is a starting point, not a guarantee that every institution uses the same route.
