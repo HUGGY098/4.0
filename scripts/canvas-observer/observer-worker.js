@@ -243,7 +243,12 @@ async function signInAsParent(page, school, credentials) {
 
 async function selectObservedStudent(page, canvasUserId) {
   const selector = page.locator('[data-testid="observed-student-dropdown"]').first();
-  if (!(await selector.isVisible().catch(() => false))) {
+  // Canvas can render the dashboard first and mount the Observer student picker
+  // afterward. Wait for the actual control, then continue with identity checks.
+  const pickerAppeared = await selector.waitFor({ state: "visible", timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!pickerAppeared) {
     // Canvas may still be rendering its dashboard after the login redirect.
     // Wait for the document and visible page text to settle before capturing evidence.
     await page.waitForFunction(() => document.readyState === "complete", { timeout: 15000 }).catch(() => {});
