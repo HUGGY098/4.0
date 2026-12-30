@@ -72,7 +72,7 @@ async function adminOverview() {
     admin.from("school_requests")
       .select("id,status,created_at,updated_at,student_message,schools(id,name,canvas_domain,connection_status),user_id")
       .order("created_at", { ascending: false }).limit(200),
-    admin.from("schools").select("id,name,canvas_domain,connection_status,created_at,updated_at").order("name"),
+    admin.from("schools").select("id,name,canvas_domain,canvas_login_path,connection_status,created_at,updated_at").order("name"),
     admin.from("canvas_sync_logs").select("id,school_id,status,started_at,finished_at,students_checked,assignments_added,assignments_updated,message").order("created_at", { ascending: false }).limit(100),
     admin.from("observer_connections").select("school_id,credential_status,last_verified_at")
   ]);
@@ -233,6 +233,27 @@ export default async function handler(req, res) {
     }
 
     if (!isAdmin(user)) return res.status(403).json({ error: "Admin access is required." });
+
+    if (action === "save_canvas_login_path") {
+      const schoolId = cleanText(body.schoolId, 36);
+      const loginPath = cleanText(body.loginPath || "/login/canvas", 300);
+      if (!UUID.test(schoolId)) return res.status(400).json({ error: "A valid school is required." });
+      if (!loginPath.startsWith("/") || loginPath.startsWith("//") || loginPath.includes("\\\\") ||
+          /[?#\\u0000-\\u001f]/.test(loginPath)) {
+        return res.status(400).json({ error: "Enter a relative Canvas login path, such as /login/canvas." });
+      }
+      let parsedPath;
+      try { parsedPath = new URL(loginPath, "https://canvas.invalid"); }
+      catch { return res.status(400).json({ error: "Enter a valid relative Canvas login path." }); }
+      if (parsedPath.origin !== "https://canvas.invalid" || parsedPath.pathname !== loginPath) {
+        return res.status(400).json({ error: "Only a same-school relative login path is allowed." });
+      }
+      const { error } = await admin.from("schools")
+        .update({ canvas_login_path: loginPath, updated_at: new Date().toISOString() })
+        .eq("id", schoolId);
+      if (error) throw error;
+      return res.status(200).json({ saved: true, loginPath });
+    }
 
     if (action === "save_observer_credentials") {
       const schoolId = cleanText(body.schoolId, 36);
