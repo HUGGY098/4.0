@@ -613,18 +613,58 @@ async function collectStudentData(context, page, school, student) {
         stats.quizzes++;
       }
 
-      // Course pages are noisy and often repeat entire units. Only inspect
-      // likely agenda/homework pages, then deduplicate their extracted entries.
+      // Canvas agendas are often embedded in the course homepage, syllabus,
+      // or a page linked from a module rather than a page titled "Agenda".
+      const pageRefs = new Map();
+      const addPageRef = (url, title = "") => {
+        if (url) pageRefs.set(String(url), { url: String(url), title: String(title || "") });
+      };
+
+      const courseDetail = await canvasGet(context, school.canvasDomain,
+        `/api/v1/courses/${course.id}?include[]=syllabus_body`).catch(() => null);
+      if (courseDetail?.syllabus_body) {
+        const agenda = await extractAgendaItems(page, courseDetail.syllabus_body, { ...course, domain: school.canvasDomain });
+        for (const item of agenda) {
+          items.push(item);
+          if (item.kind === "task") stats.pageTasks++;
+          if (item.kind === "study_topic") stats.studyTopics++;
+        }
+      }
+      if (courseDetail?.front_page) addPageRef(courseDetail.front_page, "Course front page");
+
       const pages = await canvasGetAll(context, school.canvasDomain,
         `/api/v1/courses/${course.id}/pages?per_page=100`).catch(() => []);
-      const relevantPages = (pages || []).filter(pageInfo =>
-        pageInfo?.url && /home|agenda|weekly|week|planner|homework|assignment/i.test(
-          `${pageInfo.title || ""} ${pageInfo.url || ""}`
-        )).slice(0, 8);
-      for (const pageInfo of relevantPages) {
+      for (const pageInfo of pages || []) {
+        if (pageInfo?.url) addPageRef(pageInfo.url, pageInfo.title);
+      }
+
+      // Module items commonly link to the teacher's weekly agenda page.
+      const modules = await canvasGetAll(context, school.canvasDomain,
+        `/api/v1/courses/${course.id}/modules?per_page=100`).catch(() => []);
+      for (const moduleInfo of modules || []) {
+        if (!moduleInfo?.id) continue;
+        const moduleItems = await canvasGetAll(context, school.canvasDomain,
+          `/api/v1/courses/${course.id}/modules/${moduleInfo.id}/items?per_page=100`).catch(() => []);
+        for (const moduleItem of moduleItems || []) {
+          if (moduleItem?.type === "Page" && moduleItem.page_url) {
+            addPageRef(moduleItem.page_url, moduleItem.title);
+          }
+        }
+      }
+
+      // Read a bounded set of pages, prioritizing agenda-like titles but also
+      // checking other pages because teachers often name them by weekday/date.
+      const rankedPages = [...pageRefs.values()].sort((a, b) => {
+        const score = value => /agenda|weekly|week|planner|homework|calendar|today|monday|tuesday|wednesday|thursday|friday/i.test(value) ? 0 : 1;
+        return score(a.title + " " + a.url) - score(b.title + " " + b.url);
+      }).slice(0, 30);
+      for (const pageInfo of rankedPages) {
         const detail = await canvasGet(context, school.canvasDomain,
           `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
         if (!detail?.body) continue;
+        const bodyText = String(detail.body).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\\s+/g, " ");
+        const hasAgendaSignals = /homework|in class today|agenda|monday|tuesday|wednesday|thursday|friday|due today/i.test(bodyText);
+        if (!hasAgendaSignals) continue;
         const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
         for (const item of agenda) {
           items.push(item);
