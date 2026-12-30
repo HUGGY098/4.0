@@ -34,8 +34,8 @@ async function saveParentLoginDiagnostics(page) {
   const frames = await Promise.all(page.frames().map(async (frame, index) => {
     try {
       return await frame.evaluate(({ index }) => {
-        const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 1200);
-        const controls = [...document.querySelectorAll('a,button,input,[role="link"],[role="button"],[role="textbox"]')].slice(0, 100).map(element => {
+        const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 5000);
+        const controls = [...document.querySelectorAll('a,button,input,[role="link"],[role="button"],[role="textbox"],[role="combobox"],[role="option"]')].slice(0, 250).map(element => {
           const style = getComputedStyle(element);
           const rect = element.getBoundingClientRect();
           return {
@@ -53,6 +53,15 @@ async function saveParentLoginDiagnostics(page) {
           title: document.title,
           readyState: document.readyState,
           bodyText: clean(document.body?.innerText),
+          courseLinks: [...document.querySelectorAll('a[href]')].filter(link => {
+            const path = link.pathname || "";
+            const label = clean(link.innerText || link.getAttribute("aria-label"));
+            return link.getClientRects().length > 0 &&
+              (/\/courses(?:\/|$)/i.test(path) || /course/i.test(label));
+          }).slice(0, 100).map(link => ({
+            text: clean(link.innerText || link.getAttribute("aria-label")).slice(0, 180),
+            hrefPath: link.pathname || ""
+          })),
           controls
         };
       }, { index });
@@ -235,8 +244,21 @@ async function signInAsParent(page, school, credentials) {
 async function selectObservedStudent(page, canvasUserId) {
   const selector = page.locator('[data-testid="observed-student-dropdown"]').first();
   if (!(await selector.isVisible().catch(() => false))) {
-    // Capture the post-login Canvas page so we can identify its real observer UI
-    // without guessing selectors or recording any form values or credentials.
+    // Canvas may still be rendering its dashboard after the login redirect.
+    // Wait for the document and visible page text to settle before capturing evidence.
+    await page.waitForFunction(() => document.readyState === "complete", { timeout: 15000 }).catch(() => {});
+    let previousText = "";
+    let stableChecks = 0;
+    for (let attempt = 0; attempt < 12 && stableChecks < 3; attempt += 1) {
+      const currentText = await page.locator("body").innerText().catch(() => "");
+      if (currentText && currentText === previousText) stableChecks += 1;
+      else stableChecks = 0;
+      previousText = currentText;
+      if (stableChecks < 3) await page.waitForTimeout(1000);
+    }
+    await page.waitForTimeout(1500);
+    // Capture the settled post-login Canvas page to identify its real Observer UI.
+    // Diagnostics contain page structure and labels, never input values or credentials.
     await saveParentLoginDiagnostics(page).catch(error => {
       console.error("Could not save student-selector diagnostics:", String(error.message || error).slice(0, 250));
     });
