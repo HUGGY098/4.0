@@ -262,9 +262,6 @@ async function selectObservedStudentWithPicker(page, canvasUserId, displayName, 
       const expectedName = normalizeName(displayName);
       if (!expectedName) throw new Error("student_identity_option_missing");
       const options = page.getByRole("option");
-      const matchingOption = options.filter({
-        has: page.locator("text=" + displayName)
-      }).first();
       const optionCount = await options.count();
       let matchedIndex = -1;
       for (let index = 0; index < optionCount; index += 1) {
