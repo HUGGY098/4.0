@@ -255,8 +255,41 @@ async function selectObservedStudentWithPicker(page, canvasUserId, selector) {
       || await selector.getAttribute("data-selected-user-id");
     if (currentId !== String(canvasUserId)) {
       await selector.click();
-      const option = page.locator(`[role="option"][data-user-id="${canvasUserId}"], [data-user-id="${canvasUserId}"]`).last();
-      if (!(await option.isVisible().catch(() => false))) throw new Error("student_identity_option_missing");
+      // Canvas may render the dropdown options asynchronously after the combobox opens.
+      const optionSelector = `[role="option"][data-user-id="${canvasUserId}"], [data-user-id="${canvasUserId}"]`;
+      const option = page.locator(optionSelector).last();
+      const optionAppeared = await option.waitFor({ state: "visible", timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!optionAppeared) {
+        // Record only structural metadata and a boolean identity match.
+        // Never emit student names, raw Canvas IDs, or input values.
+        const pickerDiagnostics = await selector.evaluate((element, wanted) => {
+          const root = element.closest("label")?.parentElement?.parentElement || element.parentElement;
+          const scope = root?.parentElement || document.body;
+          const candidates = [...scope.querySelectorAll(
+            '[role="option"], [role="listbox"], [data-user-id], [role="menuitem"], option'
+          )].slice(0, 40);
+          return {
+            expanded: element.getAttribute("aria-expanded"),
+            controlsPresent: Boolean(element.getAttribute("aria-controls")),
+            candidateCount: candidates.length,
+            candidates: candidates.map(item => ({
+              tag: item.tagName.toLowerCase(),
+              role: item.getAttribute("role"),
+              testId: item.getAttribute("data-testid"),
+              visible: Boolean(item.getClientRects().length),
+              selected: item.getAttribute("aria-selected"),
+              hasUserIdAttribute: item.hasAttribute("data-user-id"),
+              matchesRequestedIdentity: item.getAttribute("data-user-id") === wanted,
+              hasValueAttribute: item.hasAttribute("value"),
+              matchesRequestedValue: item.getAttribute("value") === wanted
+            }))
+          };
+        }, String(canvasUserId)).catch(() => ({ evaluationFailed: true }));
+        console.error("Canvas student-picker option diagnostics:", JSON.stringify(pickerDiagnostics));
+        throw new Error("student_identity_option_missing");
+      }
       await option.click();
     }
   }
