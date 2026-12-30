@@ -89,13 +89,23 @@ async function signInAsParent(page, school, credentials) {
 
   // Some schools' configured Canvas route opens account creation first.
   // Follow only the explicit "Already have an account? LOG IN" link.
-  const existingAccountLink = page.locator("a").filter({
-    hasText: /log\s*in/i
-  }).filter({
-    has: page.locator("xpath=..").filter({ hasText: /already have an account/i })
-  }).first();
+  const loginLinkIndex = await page.locator("a").evaluateAll(anchors => {
+    const index = anchors.findIndex(anchor => {
+      const style = getComputedStyle(anchor);
+      const visible = anchor.getClientRects().length > 0 &&
+        style.visibility !== "hidden" && style.display !== "none";
+      const linkText = (anchor.innerText || anchor.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
+      const surroundingText = (anchor.parentElement?.innerText || "").replace(/\\s+/g, " ").trim();
+      return visible && /log\\s*in/i.test(linkText) &&
+        /already have an account/i.test(surroundingText);
+    });
+    return index;
+  });
+  const existingAccountLink = loginLinkIndex >= 0
+    ? page.locator("a").nth(loginLinkIndex)
+    : null;
 
-  if (await existingAccountLink.isVisible().catch(() => false)) {
+  if (existingAccountLink && await existingAccountLink.isVisible().catch(() => false)) {
     const href = await existingAccountLink.getAttribute("href");
     if (!href) throw new Error("unsupported_parent_login");
     const loginUrl = new URL(href, page.url());
