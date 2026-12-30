@@ -10,6 +10,12 @@ function clean(value, max = 18000) {
   return String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").trim().slice(0, max);
 }
 
+function validDate(value) {
+  if (typeof value !== "string" || !/(?:[zZ]|[+-]\\d{2}:?\\d{2})$/.test(value)) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed." });
@@ -103,7 +109,7 @@ ${contentText}`;
         kind: allowedKinds.has(item?.kind) ? item.kind : null,
         title: clean(item?.title, 500),
         day: clean(item?.day, 60) || null,
-        dueAt: null,
+        dueAt: validDate(item?.dueAt),
         dueText: clean(item?.dueText, 250) || null,
         section: clean(item?.section, 160) || null,
         sourceText: clean(item?.sourceText, 1000) || clean(item?.title, 500),
