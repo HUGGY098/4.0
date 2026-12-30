@@ -416,6 +416,31 @@ async function canvasGet(context, domain, path) {
   return response.json();
 }
 
+async function canvasGetAll(context, domain, path, maxPages = 10) {
+  const results = [];
+  let nextUrl = `https://${domain}${path}`;
+  for (let pageNumber = 0; nextUrl && pageNumber < maxPages; pageNumber += 1) {
+    const parsed = new URL(nextUrl);
+    if (parsed.protocol !== "https:" || parsed.hostname !== domain ||
+        !parsed.pathname.startsWith("/api/v1/")) {
+      throw new Error("canvas_pagination_url_rejected");
+    }
+    const response = await context.request.get(nextUrl, {
+      timeout: TIMEOUT,
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok()) throw new Error(`canvas_read_failed_${response.status()}`);
+    const data = await response.json();
+    if (Array.isArray(data)) results.push(...data);
+    else if (Array.isArray(data?.dashboard_cards)) results.push(...data.dashboard_cards);
+    else return data;
+    const link = response.headers()["link"] || "";
+    const match = link.match(/<([^>]+)>;\s*rel="next"/i);
+    nextUrl = match?.[1] || null;
+  }
+  return results;
+}
+
 async function extractAgendaItems(page, html, course) {
   if (!html) return [];
   return page.evaluate(({ html, courseId, courseName, baseUrl }) => {
@@ -504,65 +529,144 @@ async function collectStudentData(context, page, school, student) {
     throw new Error("dashboard_identity_check_failed");
   }
 
-  const cards = await page.locator("#DashboardCard_Container a.ic-DashboardCard__link[href*='/courses/']").evaluateAll(links =>
+  // Dashboard cards can omit courses that are enrolled but not pinned. Read
+  // Canvas's course index as well, while the verified observed-student view is active.
+  const dashboardCards = await page.locator("#DashboardCard_Container a.ic-DashboardCard__link[href*='/courses/']").evaluateAll(links =>
     links.map(link => {
-      const match = link.getAttribute("href")?.match(/\/courses\/(\d+)/);
+      const match = link.getAttribute("href")?.match(/^\/courses\/(\d+)/);
       const title = link.querySelector("[data-testid='dashboard-card-title']")?.textContent || link.textContent;
-      return match ? { id: Number(match[1]), name: String(title || "").trim().slice(0, 250) } : null;
+      return match ? { id: Number(match[1]), name: String(title || "").replace(/\s+/g, " ").trim().slice(0, 250) } : null;
     }).filter(Boolean)
   );
-  const uniqueCourses = [...new Map(cards.map(course => [course.id, course])).values()];
+
+  await page.goto(`https://${school.canvasDomain}/courses`, {
+    waitUntil: "domcontentloaded",
+    timeout: TIMEOUT
+  });
+  await page.waitForTimeout(500);
+  const courseIndex = await page.locator("a[href]").evaluateAll(links =>
+    links.map(link => {
+      let parsed;
+      try { parsed = new URL(link.href, location.origin); } catch { return null; }
+      const match = parsed.pathname.match(/^\/courses\/(\d+)\/?$/);
+      if (!match || parsed.origin !== location.origin) return null;
+      const name = String(link.innerText || link.getAttribute("aria-label") || "")
+        .replace(/\s+/g, " ").trim().slice(0, 250);
+      return { id: Number(match[1]), name };
+    }).filter(Boolean)
+  );
+
+  const courseMap = new Map();
+  for (const course of [...dashboardCards, ...courseIndex]) {
+    if (!course?.id) continue;
+    const current = courseMap.get(course.id);
+    if (!current || (!current.name && course.name)) courseMap.set(course.id, course);
+  }
+  const uniqueCourses = [...courseMap.values()];
   if (!uniqueCourses.length) throw new Error("no_observed_courses_found");
+  console.log("Canvas course discovery:", JSON.stringify({
+    studentVerified: true,
+    dashboardCards: dashboardCards.length,
+    courseIndexLinks: courseIndex.length,
+    uniqueCourses: uniqueCourses.length
+  }));
 
   const items = [];
+  const courseResults = [];
   for (const course of uniqueCourses) {
-    const assignments = await canvasGet(context, school.canvasDomain,
-      `/api/v1/courses/${course.id}/assignments?per_page=100&order_by=due_at`);
-    for (const assignment of assignments || []) {
-      if (!assignment?.id || !assignment?.name || assignment.published === false) continue;
-      items.push({
-        kind: "assignment",
-        title: assignment.name,
-        courseName: course.name,
-        canvasCourseId: course.id,
-        canvasResourceId: Number(assignment.id),
-        dueAt: assignment.due_at || null,
-        url: assignment.html_url || `https://${school.canvasDomain}/courses/${course.id}/assignments/${assignment.id}`,
-        published: assignment.published !== false,
-        sourceText: assignment.name
-      });
-    }
+    const stats = { course: course.name || `Canvas course ${course.id}`, courseId: course.id,
+      assignments: 0, quizzes: 0, pageTasks: 0, studyTopics: 0, status: "checked" };
+    try {
+      const assignments = await canvasGetAll(context, school.canvasDomain,
+        `/api/v1/courses/${course.id}/assignments?per_page=100&order_by=due_at`);
+      for (const assignment of assignments || []) {
+        if (!assignment?.id || !assignment?.name || assignment.published === false) continue;
+        items.push({
+          kind: "assignment",
+          title: assignment.name,
+          courseName: course.name,
+          canvasCourseId: course.id,
+          canvasResourceId: Number(assignment.id),
+          dueAt: assignment.due_at || null,
+          url: assignment.html_url || `https://${school.canvasDomain}/courses/${course.id}/assignments/${assignment.id}`,
+          published: assignment.published !== false,
+          sourceText: assignment.name
+        });
+        stats.assignments++;
+      }
 
-    const quizzes = await canvasGet(context, school.canvasDomain,
-      `/api/v1/courses/${course.id}/quizzes?per_page=100`).catch(() => []);
-    for (const quiz of quizzes || []) {
-      if (!quiz?.id || !quiz?.title || quiz.published === false) continue;
-      items.push({
-        kind: "assessment",
-        title: quiz.title,
-        courseName: course.name,
-        canvasCourseId: course.id,
-        canvasResourceId: Number(quiz.id),
-        dueAt: quiz.due_at || null,
-        url: quiz.html_url || `https://${school.canvasDomain}/courses/${course.id}/quizzes/${quiz.id}`,
-        published: quiz.published !== false,
-        sourceText: quiz.title
-      });
-    }
+      const quizzes = await canvasGetAll(context, school.canvasDomain,
+        `/api/v1/courses/${course.id}/quizzes?per_page=100`).catch(() => []);
+      for (const quiz of quizzes || []) {
+        if (!quiz?.id || !quiz?.title || quiz.published === false) continue;
+        items.push({
+          kind: "assessment",
+          title: quiz.title,
+          courseName: course.name,
+          canvasCourseId: course.id,
+          canvasResourceId: Number(quiz.id),
+          dueAt: quiz.due_at || null,
+          url: quiz.html_url || `https://${school.canvasDomain}/courses/${course.id}/quizzes/${quiz.id}`,
+          published: quiz.published !== false,
+          sourceText: quiz.title
+        });
+        stats.quizzes++;
+      }
 
-    const pages = await canvasGet(context, school.canvasDomain,
-      `/api/v1/courses/${course.id}/pages?per_page=100`).catch(() => []);
-    for (const pageInfo of (pages || []).slice(0, 40)) {
-      if (!pageInfo?.url) continue;
-      const detail = await canvasGet(context, school.canvasDomain,
-        `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
-      if (!detail?.body) continue;
-      const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
-      items.push(...agenda);
+      // Course pages are noisy and often repeat entire units. Only inspect
+      // likely agenda/homework pages, then deduplicate their extracted entries.
+      const pages = await canvasGetAll(context, school.canvasDomain,
+        `/api/v1/courses/${course.id}/pages?per_page=100`).catch(() => []);
+      const relevantPages = (pages || []).filter(pageInfo =>
+        pageInfo?.url && /home|agenda|weekly|week|planner|homework|assignment/i.test(
+          `${pageInfo.title || ""} ${pageInfo.url || ""}`
+        )).slice(0, 8);
+      for (const pageInfo of relevantPages) {
+        const detail = await canvasGet(context, school.canvasDomain,
+          `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
+        if (!detail?.body) continue;
+        const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
+        for (const item of agenda) {
+          items.push(item);
+          if (item.kind === "task") stats.pageTasks++;
+          if (item.kind === "study_topic") stats.studyTopics++;
+        }
+      }
+    } catch (error) {
+      stats.status = "partial";
+      stats.error = String(error.message || error).slice(0, 160);
+    }
+    courseResults.push(stats);
+  }
+
+  // Collapse repeated page fragments within a course. Prefer entries that
+  // carry a real Canvas resource ID or an actual due date.
+  const deduped = new Map();
+  for (const item of items) {
+    const title = String(item.title || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!title) continue;
+    const key = item.canvasResourceId
+      ? `${item.canvasCourseId}:resource:${item.kind}:${item.canvasResourceId}`
+      : `${item.canvasCourseId}:text:${item.kind}:${title}`;
+    const existing = deduped.get(key);
+    if (!existing || (!existing.dueAt && item.dueAt) ||
+        (String(item.sourceText || "").length < String(existing.sourceText || "").length)) {
+      deduped.set(key, item);
     }
   }
+
+  console.log("Canvas per-course results:", JSON.stringify(courseResults));
+  console.log("Canvas extraction summary:", JSON.stringify({
+    coursesDiscovered: uniqueCourses.length,
+    coursesChecked: courseResults.filter(course => course.status === "checked").length,
+    coursesPartial: courseResults.filter(course => course.status !== "checked").length,
+    coursesWithoutItems: courseResults.filter(course =>
+      !course.assignments && !course.quizzes && !course.pageTasks && !course.studyTopics).length,
+    rawItems: items.length,
+    uniqueItems: deduped.size
+  }));
   await page.goto(`https://${school.canvasDomain}`, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
-  return items;
+  return [...deduped.values()];
 }
 
 async function runSchool(school) {
