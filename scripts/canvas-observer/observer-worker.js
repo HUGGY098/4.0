@@ -31,14 +31,18 @@ async function signInAsParent(page, school, credentials) {
   const origin = `https://${school.canvasDomain}`;
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
 
-  const parentLink = page.getByRole("link", { name: /^parent(?: sign in| login)?$/i }).first();
-  const parentButton = page.getByRole("button", { name: /^parent(?: sign in| login)?$/i }).first();
+  // School login pages use different labels, so detect the word "parent"
+  // rather than matching one district's exact button text. Never choose staff/student.
+  const parentLink = page.getByRole("link").filter({ hasText: /parent/i }).first();
+  const parentButton = page.getByRole("button").filter({ hasText: /parent/i }).first();
   if (await parentLink.isVisible().catch(() => false)) {
     await parentLink.click();
     await page.waitForLoadState("domcontentloaded").catch(() => {});
   } else if (await parentButton.isVisible().catch(() => false)) {
     await parentButton.click();
     await page.waitForLoadState("domcontentloaded").catch(() => {});
+  } else {
+    throw new Error("unsupported_parent_login");
   }
 
   const username = page.locator("#pseudonym_session_unique_id, input[name='pseudonym_session[unique_id]']").first();
