@@ -31,17 +31,46 @@ async function signInAsParent(page, school, credentials) {
   const origin = `https://${school.canvasDomain}`;
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
 
-  // School login pages use different labels, so detect the word "parent"
-  // rather than matching one district's exact button text. Never choose staff/student.
-  const parentLink = page.getByRole("link").filter({ hasText: /parent/i }).first();
-  const parentButton = page.getByRole("button").filter({ hasText: /parent/i }).first();
-  if (await parentLink.isVisible().catch(() => false)) {
-    await parentLink.click();
-    await page.waitForLoadState("domcontentloaded").catch(() => {});
-  } else if (await parentButton.isVisible().catch(() => false)) {
-    await parentButton.click();
+  // Canvas login labels vary by institution. Inspect visible DOM controls directly
+  // in every frame, but only activate a control whose visible text/label says Parent.
+  const controlSelector = 'a, button, [role="link"], [role="button"]';
+  let parentControl = null;
+  const visibleLabels = [];
+  for (const frame of page.frames()) {
+    const controls = frame.locator(controlSelector);
+    const candidates = await controls.evaluateAll(elements => elements
+      .map((element, index) => {
+        const style = getComputedStyle(element);
+        return {
+          index,
+          visible: element.getClientRects().length > 0 &&
+            style.visibility !== "hidden" && style.display !== "none",
+          label: [
+            element.innerText,
+            element.getAttribute("aria-label"),
+            element.getAttribute("title")
+          ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim().slice(0, 160)
+        };
+      })
+      .filter(candidate => candidate.visible));
+    for (const candidate of candidates) {
+      if (candidate.label) visibleLabels.push(candidate.label);
+      if (!parentControl && /parent/i.test(candidate.label)) {
+        parentControl = { frame, index: candidate.index };
+      }
+    }
+  }
+
+  if (parentControl) {
+    await parentControl.frame.locator(controlSelector).nth(parentControl.index).click();
     await page.waitForLoadState("domcontentloaded").catch(() => {});
   } else {
+    const safeLabels = [...new Set(visibleLabels)].slice(0, 25);
+    console.error("Parent login option not detected", JSON.stringify({
+      url: page.url(),
+      title: await page.title().catch(() => ""),
+      visibleControls: safeLabels
+    }));
     throw new Error("unsupported_parent_login");
   }
 
