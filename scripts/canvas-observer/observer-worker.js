@@ -29,7 +29,8 @@ function stopCode(page) {
 
 async function signInAsParent(page, school, credentials) {
   const origin = `https://${school.canvasDomain}`;
-  await page.goto(origin, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
+  const loginPath = school.canvasLoginPath || "/login/canvas";
+  await page.goto(`${origin}${loginPath}`, { waitUntil: "domcontentloaded", timeout: TIMEOUT });
 
   // Canvas login labels vary by institution. Inspect visible DOM controls directly
   // in every frame, but only activate a control whose visible text/label says Parent.
