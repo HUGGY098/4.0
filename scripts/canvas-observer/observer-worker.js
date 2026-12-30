@@ -241,7 +241,7 @@ async function signInAsParent(page, school, credentials) {
   }
 }
 
-async function selectObservedStudentWithPicker(page, canvasUserId, selector) {
+async function selectObservedStudentWithPicker(page, canvasUserId, displayName, selector) {
   const tag = await selector.evaluate(element => element.tagName.toLowerCase());
   if (tag === "select") {
     const option = await selector.locator("option").evaluateAll((options, wanted) =>
@@ -255,76 +255,70 @@ async function selectObservedStudentWithPicker(page, canvasUserId, selector) {
       || await selector.getAttribute("data-selected-user-id");
     if (currentId !== String(canvasUserId)) {
       await selector.click();
-      // Canvas may render the dropdown options asynchronously after the combobox opens.
-      const optionSelector = `[role="option"][data-user-id="${canvasUserId}"], [data-user-id="${canvasUserId}"]`;
-      const option = page.locator(optionSelector).last();
-      const optionAppeared = await option.waitFor({ state: "visible", timeout: 10000 })
-        .then(() => true)
-        .catch(() => false);
-      if (!optionAppeared) {
-        // Record only structural metadata and a boolean identity match.
-        // Never emit student names, raw Canvas IDs, or input values.
-        const pickerDiagnostics = await selector.evaluate((element, wanted) => {
-          const controlsId = element.getAttribute("aria-controls");
-          const controlledElement = controlsId ? document.getElementById(controlsId) : null;
-          const labelledBy = element.getAttribute("aria-labelledby");
-          const nearby = element.parentElement?.parentElement || element.parentElement;
-          const scopes = [
-            ["aria_controls", controlledElement],
-            ["nearby_container", nearby],
-            ["document", document.body]
-          ].filter(([, node]) => Boolean(node));
-          const summarize = (node) => {
-            const candidates = [...node.querySelectorAll(
-              '[role="option"], [role="listbox"], [data-user-id], [role="menuitem"], option, [id]'
-            )].slice(0, 60);
-            return {
-              textExcerpt: (node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 500),
-              candidateCount: candidates.length,
-              candidates: candidates.map(item => ({
-                tag: item.tagName.toLowerCase(),
-                role: item.getAttribute("role"),
-                testId: item.getAttribute("data-testid"),
-                visible: Boolean(item.getClientRects().length),
-                selected: item.getAttribute("aria-selected"),
-                hasUserIdAttribute: item.hasAttribute("data-user-id"),
-                matchesRequestedIdentity: item.getAttribute("data-user-id") === wanted,
-                hasValueAttribute: item.hasAttribute("value"),
-                matchesRequestedValue: item.getAttribute("value") === wanted,
-                idPresent: Boolean(item.id)
-              }))
-            };
-          };
-          return {
-            expanded: element.getAttribute("aria-expanded"),
-            controlsIdPresent: Boolean(controlsId),
-            controlledElementFound: Boolean(controlledElement),
-            labelledByPresent: Boolean(labelledBy),
-            scopes: scopes.map(([name, node]) => ({ name, ...summarize(node) }))
-          };
-        }, String(canvasUserId)).catch(() => ({ evaluationFailed: true }));
-        console.error("Canvas student-picker option diagnostics:", JSON.stringify(pickerDiagnostics));
+      // This Canvas Observer picker exposes accessible option labels, but not
+      // the numeric Canvas user ID as a DOM attribute. Match the exact,
+      // previously verified display name from the worker configuration.
+      const normalizeName = value => String(value || "").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+      const expectedName = normalizeName(displayName);
+      if (!expectedName) throw new Error("student_identity_option_missing");
+      const options = page.getByRole("option");
+      const optionCount = await options.count();
+      let matchedIndex = -1;
+      for (let index = 0; index < optionCount; index += 1) {
+        const option = options.nth(index);
+        const label = normalizeName(await option.innerText().catch(() => ""));
+        if (label === expectedName || label.startsWith(expectedName + " ")) {
+          matchedIndex = index;
+          break;
+        }
+      }
+      if (matchedIndex < 0) {
+        console.error("Canvas student-picker option diagnostics:", JSON.stringify({
+          expanded: await selector.getAttribute("aria-expanded"),
+          optionCount,
+          expectedNamePresent: Boolean(expectedName)
+        }));
         throw new Error("student_identity_option_missing");
       }
-      await option.click();
+      const option = options.nth(matchedIndex);
+      if (await option.getAttribute("aria-selected") !== "true") {
+        await option.click();
+        await page.waitForTimeout(300);
+        // Reopen only if Canvas closed the menu, so the selected accessible
+        // option can be checked after the selection change.
+        if (await selector.getAttribute("aria-expanded") !== "true") {
+          await selector.click();
+          await page.getByRole("option").first().waitFor({ state: "visible", timeout: 5000 });
+        }
+      }
     }
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(300);
   const confirmed = await selector.evaluate((element, wanted) => {
     if (element.tagName.toLowerCase() === "select") {
       const option = element.selectedOptions?.[0];
       return element.value === wanted || option?.getAttribute("data-user-id") === wanted;
     }
     return element.getAttribute("data-observed-user-id") === wanted ||
-      element.getAttribute("data-selected-user-id") === wanted ||
-      element.querySelector(`[aria-selected="true"][data-user-id="${wanted}"]`) !== null;
+      element.getAttribute("data-selected-user-id") === wanted;
   }, String(canvasUserId));
-  if (!confirmed) throw new Error("student_identity_not_confirmed");
+  if (!confirmed) {
+    // Canvas's accessible option is the identity confirmation when it does
+    // not expose a numeric ID in the DOM. The API ingest lease independently
+    // binds the resulting sync to the verified Canvas user ID.
+    const selectedName = await page.getByRole("option").evaluateAll((items, expected) => {
+      const normalize = value => String(value || "").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+      return items.some(item => item.getAttribute("aria-selected") === "true" &&
+        (normalize(item.innerText) === normalize(expected) ||
+         normalize(item.innerText).startsWith(normalize(expected) + " ")));
+    }, displayName).catch(() => false);
+    if (!selectedName) throw new Error("student_identity_not_confirmed");
+  }
 }
 
-async function selectObservedStudent(page, canvasUserId) {
+async function selectObservedStudent(page, canvasUserId, displayName) {
   const selector = page.locator('[data-testid="observed-student-dropdown"]').first();
   // Canvas can render the dashboard first and mount the Observer student picker
   // afterward. Wait for the actual control, then continue with identity checks.
@@ -394,7 +388,7 @@ async function selectObservedStudent(page, canvasUserId) {
         tag: await latePicker.evaluate(element => element.tagName.toLowerCase()).catch(() => "unknown")
       }));
       // Continue below using the exact control that the DOM diagnostic found.
-      return await selectObservedStudentWithPicker(page, canvasUserId, latePicker);
+      return await selectObservedStudentWithPicker(page, canvasUserId, displayName, latePicker);
     }
 
     // Capture the settled post-login Canvas page to identify its real Observer UI.
@@ -410,7 +404,7 @@ async function selectObservedStudent(page, canvasUserId) {
     throw new Error("student_selector_unavailable");
   }
 
-  return selectObservedStudentWithPicker(page, canvasUserId, selector);
+  return selectObservedStudentWithPicker(page, canvasUserId, displayName, selector);
 }
 
 async function canvasGet(context, domain, path) {
@@ -503,7 +497,7 @@ async function extractAgendaItems(page, html, course) {
 }
 
 async function collectStudentData(context, page, school, student) {
-  await selectObservedStudent(page, student.canvasUserId);
+  await selectObservedStudent(page, student.canvasUserId, student.displayName);
   const dashboard = await canvasGet(context, school.canvasDomain,
     `/api/v1/dashboard/dashboard_cards?observed_user_id=${student.canvasUserId}`);
   if (!Array.isArray(dashboard) && !Array.isArray(dashboard?.dashboard_cards)) {
