@@ -234,7 +234,19 @@ async function signInAsParent(page, school, credentials) {
 
 async function selectObservedStudent(page, canvasUserId) {
   const selector = page.locator('[data-testid="observed-student-dropdown"]').first();
-  if (!(await selector.isVisible().catch(() => false))) throw new Error("student_selector_unavailable");
+  if (!(await selector.isVisible().catch(() => false))) {
+    // Capture the post-login Canvas page so we can identify its real observer UI
+    // without guessing selectors or recording any form values or credentials.
+    await saveParentLoginDiagnostics(page).catch(error => {
+      console.error("Could not save student-selector diagnostics:", String(error.message || error).slice(0, 250));
+    });
+    console.error("Canvas student selector not found:", JSON.stringify({
+      url: page.url().split("?")[0],
+      title: await page.title().catch(() => ""),
+      expectedSelector: '[data-testid="observed-student-dropdown"]'
+    }));
+    throw new Error("student_selector_unavailable");
+  }
 
   const tag = await selector.evaluate(element => element.tagName.toLowerCase());
   if (tag === "select") {
