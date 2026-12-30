@@ -58,7 +58,7 @@ export default async function handler(req, res) {
     const action = String(req.query?.action || "");
     if (action === "schools") {
       const { data, error } = await admin.from("schools")
-        .select("id,name,canvas_domain")
+        .select("id,name,canvas_domain,canvas_login_path")
         .eq("connection_status", "active")
         .order("name");
       if (error) throw error;
@@ -69,7 +69,7 @@ export default async function handler(req, res) {
       const configured = new Set((connections || []).filter(row => ["stored", "verified"].includes(row.credential_status)).map(row => row.school_id));
       return res.status(200).json({
         schools: (data || []).filter(school => configured.has(school.id) && school.canvas_domain)
-          .map(({ id, name, canvas_domain }) => ({ id, name, canvas_domain }))
+          .map(({ id, name, canvas_domain, canvas_login_path }) => ({ id, name, canvas_domain, canvas_login_path: canvas_login_path || "/login/canvas" }))
       });
     }
 
@@ -79,7 +79,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Invalid school selection." });
       }
       const { data: school, error: schoolError } = await admin.from("schools")
-        .select("id,name,canvas_domain,connection_status")
+        .select("id,name,canvas_domain,canvas_login_path,connection_status")
         .eq("id", schoolId).maybeSingle();
       if (schoolError) throw schoolError;
       if (!school || school.connection_status !== "active" || !school.canvas_domain) {
@@ -100,7 +100,7 @@ export default async function handler(req, res) {
         .not("canvas_user_id", "is", null);
       if (studentsError) throw studentsError;
       return res.status(200).json({
-        school: { id: school.id, name: school.name, canvasDomain: school.canvas_domain },
+        school: { id: school.id, name: school.name, canvasDomain: school.canvas_domain, canvasLoginPath: school.canvas_login_path || "/login/canvas" },
         credentials: {
           username: decryptCredential(connection.encrypted_username),
           password: decryptCredential(connection.encrypted_password)
