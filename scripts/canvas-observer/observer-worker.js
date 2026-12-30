@@ -714,7 +714,7 @@ async function collectStudentData(context, page, school, student) {
         const score = value => /agenda|weekly|week|planner|homework|calendar|today|monday|tuesday|wednesday|thursday|friday/i.test(value) ? 0 : 1;
         return score(a.title + " " + a.url) - score(b.title + " " + b.url);
       }).slice(0, 30);
-      for (const pageInfo of rankedPages.slice(0, 12)) {
+      for (const pageInfo of rankedPages.slice(0, 8)) {
         const detail = await canvasGet(context, school.canvasDomain,
           `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
         if (!detail?.body) continue;
