@@ -257,6 +257,41 @@ async function selectObservedStudent(page, canvasUserId) {
       if (stableChecks < 3) await page.waitForTimeout(1000);
     }
     await page.waitForTimeout(1500);
+    // Capture only the DOM structure around Canvas's visible student-picker prompt.
+    // Do not record form values, student names, or account identifiers.
+    const studentPickerCandidates = await page.evaluate(() => {
+      const clean = value => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 160);
+      const prompts = [...document.querySelectorAll("body *")]
+        .filter(element => element.children.length === 0 && /select a student to view/i.test(element.textContent || ""))
+        .slice(0, 5);
+      return prompts.map(prompt => {
+        const ancestors = [];
+        let node = prompt;
+        for (let depth = 0; node && depth < 5; depth += 1, node = node.parentElement) {
+          const controls = [...node.querySelectorAll("button,a,select,[role=button],[role=combobox],[role=listbox],[role=option],input")]
+            .slice(0, 20).map(control => ({
+              tag: control.tagName.toLowerCase(),
+              role: control.getAttribute("role"),
+              ariaLabel: clean(control.getAttribute("aria-label")),
+              title: clean(control.getAttribute("title")),
+              testId: clean(control.getAttribute("data-testid")),
+              text: clean(control.innerText || control.textContent),
+              visible: !!(control.getClientRects().length)
+            }));
+          ancestors.push({
+            tag: node.tagName.toLowerCase(),
+            role: node.getAttribute("role"),
+            ariaLabel: clean(node.getAttribute("aria-label")),
+            testId: clean(node.getAttribute("data-testid")),
+            className: clean(typeof node.className === "string" ? node.className : ""),
+            text: clean(node.innerText || node.textContent),
+            controls
+          });
+        }
+        return ancestors;
+      });
+    }).catch(() => []);
+    console.error("Canvas student-picker DOM candidates:", JSON.stringify(studentPickerCandidates));
     // Capture the settled post-login Canvas page to identify its real Observer UI.
     // Diagnostics contain page structure and labels, never input values or credentials.
     await saveParentLoginDiagnostics(page).catch(error => {
