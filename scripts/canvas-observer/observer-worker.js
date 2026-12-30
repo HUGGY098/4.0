@@ -528,10 +528,17 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html) 
     doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
     const text = String(doc.body?.innerText || doc.body?.textContent || "")
       .replace(/\s+/g, " ").trim().slice(0, 18000);
-    const images = [...doc.querySelectorAll("img[src]")].map(image => ({
+    const embeddedImages = [...doc.querySelectorAll("img[src]")].map(image => ({
       src: image.getAttribute("src"),
       alt: String(image.getAttribute("alt") || "").slice(0, 200)
-    })).filter(image => image.src).slice(0, 6);
+    }));
+    const linkedImages = [...doc.querySelectorAll("a[href]")].filter(link =>
+      /\\.(?:png|jpe?g|webp|gif)(?:[?#]|$)/i.test(link.getAttribute("href") || "")
+    ).map(link => ({ src: link.getAttribute("href"), alt: String(link.innerText || "").slice(0, 200) }));
+    const images = [...embeddedImages, ...linkedImages]
+      .filter(image => image.src)
+      .filter((image, index, all) => all.findIndex(candidate => candidate.src === image.src) === index)
+      .slice(0, 8);
     return { text, images };
   }, { html });
 
