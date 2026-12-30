@@ -241,6 +241,40 @@ async function signInAsParent(page, school, credentials) {
   }
 }
 
+async function selectObservedStudentWithPicker(page, canvasUserId, selector) {
+  const tag = await selector.evaluate(element => element.tagName.toLowerCase());
+  if (tag === "select") {
+    const option = await selector.locator("option").evaluateAll((options, wanted) =>
+      options.find(item => item.value === wanted || item.getAttribute("data-user-id") === wanted)?.value || null,
+      String(canvasUserId)
+    );
+    if (!option) throw new Error("student_identity_option_missing");
+    await selector.selectOption(option);
+  } else {
+    const currentId = await selector.getAttribute("data-observed-user-id")
+      || await selector.getAttribute("data-selected-user-id");
+    if (currentId !== String(canvasUserId)) {
+      await selector.click();
+      const option = page.locator(`[role="option"][data-user-id="${canvasUserId}"], [data-user-id="${canvasUserId}"]`).last();
+      if (!(await option.isVisible().catch(() => false))) throw new Error("student_identity_option_missing");
+      await option.click();
+    }
+  }
+
+  await page.waitForLoadState("domcontentloaded").catch(() => {});
+  await page.waitForTimeout(1000);
+  const confirmed = await selector.evaluate((element, wanted) => {
+    if (element.tagName.toLowerCase() === "select") {
+      const option = element.selectedOptions?.[0];
+      return element.value === wanted || option?.getAttribute("data-user-id") === wanted;
+    }
+    return element.getAttribute("data-observed-user-id") === wanted ||
+      element.getAttribute("data-selected-user-id") === wanted ||
+      element.querySelector(`[aria-selected="true"][data-user-id="${wanted}"]`) !== null;
+  }, String(canvasUserId));
+  if (!confirmed) throw new Error("student_identity_not_confirmed");
+}
+
 async function selectObservedStudent(page, canvasUserId) {
   const selector = page.locator('[data-testid="observed-student-dropdown"]').first();
   // Canvas can render the dashboard first and mount the Observer student picker
@@ -297,6 +331,23 @@ async function selectObservedStudent(page, canvasUserId) {
       });
     }).catch(() => []);
     console.error("Canvas student-picker DOM candidates:", JSON.stringify(studentPickerCandidates));
+
+    // The diagnostics above show that Canvas can mount the picker after the
+    // initial visibility timeout. Re-query after the dashboard has settled
+    // instead of treating that late-mounted control as permanently missing.
+    const latePicker = page.locator('input[role="combobox"][data-testid="observed-student-dropdown"]').first();
+    const latePickerAppeared = await latePicker.waitFor({ state: "visible", timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    if (latePickerAppeared) {
+      console.error("Canvas student selector appeared after dashboard settle:", JSON.stringify({
+        found: true,
+        tag: await latePicker.evaluate(element => element.tagName.toLowerCase()).catch(() => "unknown")
+      }));
+      // Continue below using the exact control that the DOM diagnostic found.
+      return await selectObservedStudentWithPicker(page, canvasUserId, latePicker);
+    }
+
     // Capture the settled post-login Canvas page to identify its real Observer UI.
     // Diagnostics contain page structure and labels, never input values or credentials.
     await saveParentLoginDiagnostics(page).catch(error => {
@@ -310,37 +361,7 @@ async function selectObservedStudent(page, canvasUserId) {
     throw new Error("student_selector_unavailable");
   }
 
-  const tag = await selector.evaluate(element => element.tagName.toLowerCase());
-  if (tag === "select") {
-    const option = await selector.locator("option").evaluateAll((options, wanted) =>
-      options.find(item => item.value === wanted || item.getAttribute("data-user-id") === wanted)?.value || null,
-      String(canvasUserId)
-    );
-    if (!option) throw new Error("student_identity_option_missing");
-    await selector.selectOption(option);
-  } else {
-    const currentId = await selector.getAttribute("data-observed-user-id")
-      || await selector.getAttribute("data-selected-user-id");
-    if (currentId !== String(canvasUserId)) {
-      await selector.click();
-      const option = page.locator(`[role="option"][data-user-id="${canvasUserId}"], [data-user-id="${canvasUserId}"]`).last();
-      if (!(await option.isVisible().catch(() => false))) throw new Error("student_identity_option_missing");
-      await option.click();
-    }
-  }
-
-  await page.waitForLoadState("domcontentloaded").catch(() => {});
-  await page.waitForTimeout(1000);
-  const confirmed = await selector.evaluate((element, wanted) => {
-    if (element.tagName.toLowerCase() === "select") {
-      const option = element.selectedOptions?.[0];
-      return element.value === wanted || option?.getAttribute("data-user-id") === wanted;
-    }
-    return element.getAttribute("data-observed-user-id") === wanted ||
-      element.getAttribute("data-selected-user-id") === wanted ||
-      element.querySelector(`[aria-selected="true"][data-user-id="${wanted}"]`) !== null;
-  }, String(canvasUserId));
-  if (!confirmed) throw new Error("student_identity_not_confirmed");
+  return selectObservedStudentWithPicker(page, canvasUserId, selector);
 }
 
 async function canvasGet(context, domain, path) {
