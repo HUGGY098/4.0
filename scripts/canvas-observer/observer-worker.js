@@ -39,19 +39,20 @@ async function signInAsParent(page, school, credentials) {
   for (const frame of page.frames()) {
     const controls = frame.locator(controlSelector);
     const candidates = await controls.evaluateAll(elements => elements
-      .filter(element => {
+      .map((element, index) => {
         const style = getComputedStyle(element);
-        return element.getClientRects().length > 0 &&
-          style.visibility !== "hidden" && style.display !== "none";
+        return {
+          index,
+          visible: element.getClientRects().length > 0 &&
+            style.visibility !== "hidden" && style.display !== "none",
+          label: [
+            element.innerText,
+            element.getAttribute("aria-label"),
+            element.getAttribute("title")
+          ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim().slice(0, 160)
+        };
       })
-      .map((element, index) => ({
-        index,
-        label: [
-          element.innerText,
-          element.getAttribute("aria-label"),
-          element.getAttribute("title")
-        ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim().slice(0, 160)
-      })));
+      .filter(candidate => candidate.visible));
     for (const candidate of candidates) {
       if (candidate.label) visibleLabels.push(candidate.label);
       if (!parentControl && /parent/i.test(candidate.label)) {
@@ -61,11 +62,7 @@ async function signInAsParent(page, school, credentials) {
   }
 
   if (parentControl) {
-    await parentControl.frame.locator(controlSelector).filter({
-      hasText: /parent/i
-    }).first().click().catch(async () => {
-      await parentControl.frame.locator(controlSelector).nth(parentControl.index).click();
-    });
+    await parentControl.frame.locator(controlSelector).nth(parentControl.index).click();
     await page.waitForLoadState("domcontentloaded").catch(() => {});
   } else {
     const safeLabels = [...new Set(visibleLabels)].slice(0, 25);
