@@ -23,6 +23,7 @@ export default function AdminSchools() {
   const [notice, setNotice] = useState("");
   const [revealed, setRevealed] = useState({});
   const [credentials, setCredentials] = useState({});
+  const [loginPaths, setLoginPaths] = useState({});
   const [identities, setIdentities] = useState({});
 
   async function refresh() {
@@ -72,6 +73,17 @@ export default function AdminSchools() {
     finally { setBusyId(""); }
   }
 
+
+  async function saveLoginPath(schoolId) {
+    const loginPath = loginPaths[schoolId] ?? "/login/canvas";
+    setBusyId(schoolId); setError(""); setNotice("");
+    try {
+      await callApi({ action: "save_canvas_login_path", schoolId, loginPath });
+      setNotice("Canvas Parent login path saved for this school.");
+      await refresh();
+    } catch (err) { setError(err.message); }
+    finally { setBusyId(""); }
+  }
 
   async function saveCredentials(schoolId) {
     const form = credentials[schoolId] || {};
@@ -148,7 +160,13 @@ export default function AdminSchools() {
                 </div>
               </div>
               <div className="mt-4 rounded-xl border border-border bg-muted/20 p-4">
-                <h4 className="text-sm font-semibold">Observer account setup</h4>
+                <h4 className="text-sm font-semibold">Canvas Parent login route</h4>
+                <p className="mt-1 text-xs text-muted-foreground">Set the relative login path used by this school's Observer account. The default is /login/canvas. FISD uses this route; other schools can use their own verified path. Only paths on the school's Canvas domain are allowed.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input aria-label={`${school.name} Canvas login path`} value={loginPaths[school.id] ?? school.canvas_login_path ?? "/login/canvas"} onChange={event => setLoginPaths(current => ({ ...current, [school.id]: event.target.value }))} placeholder="/login/canvas" className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                  <button disabled={!!busyId} onClick={() => saveLoginPath(school.id)} className="rounded-lg border border-border px-3 py-2 text-xs disabled:opacity-50">{busyId === school.id ? "Saving..." : "Save login path"}</button>
+                </div>
+                <h4 className="mt-4 text-sm font-semibold">Observer account setup</h4>
                 <p className="mt-1 text-xs text-muted-foreground">For an authorized school administrator only. Enter the school's dedicated Observer account username and password. Never enter a personal student, teacher, or staff account. Credentials are encrypted on the server and cannot be viewed again.</p>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   <input aria-label="Observer username" autoComplete="off" value={credentials[school.id]?.username || ""} onChange={event => updateForm(setCredentials, school.id, "username", event.target.value)} placeholder="Observer username / email" className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
