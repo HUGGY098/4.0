@@ -64,6 +64,7 @@ async function saveParentLoginDiagnostics(page) {
     capturedAt: new Date().toISOString(),
     pageUrl: page.url().split("?")[0],
     pageTitle: await page.title().catch(() => ""),
+    navigationCheckpoints: page.__loginCheckpoints || [],
     frames
   };
   await writeFile(`${directory}/diagnostics.json`, JSON.stringify(diagnostics, null, 2));
@@ -87,21 +88,55 @@ async function signInAsParent(page, school, credentials) {
   });
   await page.waitForTimeout(1500);
 
-  // A Parent registration page may offer an existing-account link.
-  // Match the observed Canvas link by its exact relative destination and label.
-  const existingAccountLink = page.locator('a[href="/login/canvas"]').filter({
-    hasText: /^Log in$/i
-  }).first();
+  // Record navigation checkpoints without collecting form values or credentials.
+  page.__loginCheckpoints = [];
+  const checkpoint = async label => {
+    const snapshot = await page.evaluate(label => ({
+      label,
+      url: location.origin + location.pathname,
+      title: document.title,
+      readyState: document.readyState,
+      bodyText: String(document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 900),
+      links: [...document.querySelectorAll('a[href]')].slice(0, 30).map(link => ({
+        text: String(link.innerText || link.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 100),
+        hrefPath: link.pathname,
+        visible: link.getClientRects().length > 0
+      })),
+      inputs: [...document.querySelectorAll("input")].slice(0, 20).map(input => ({
+        type: input.type,
+        name: input.name || null,
+        id: input.id || null,
+        visible: input.getClientRects().length > 0
+      }))
+    }), label).catch(error => ({ label, snapshotError: String(error.message || error).slice(0, 200) }));
+    page.__loginCheckpoints.push(snapshot);
+    console.error("Canvas login checkpoint:", JSON.stringify(snapshot));
+  };
 
-  if (await existingAccountLink.isVisible().catch(() => false)) {
+  await checkpoint("initial_login_route");
+
+  // A Parent registration page may offer an existing-account link.
+  // Match the exact observed same-domain login destination.
+  const existingAccountLink = page.locator('a[href="/login/canvas"]').filter({
+    hasText: "Log in"
+  }).first();
+  const linkCount = await page.locator('a[href="/login/canvas"]').count();
+  const linkVisible = await existingAccountLink.isVisible().catch(() => false);
+  console.error("Canvas existing-account link:", JSON.stringify({ count: linkCount, visible: linkVisible }));
+
+  if (linkVisible) {
     const href = await existingAccountLink.getAttribute("href");
     if (!href) throw new Error("unsupported_parent_login");
     const loginUrl = new URL(href, page.url());
     if (loginUrl.hostname !== school.canvasDomain || loginUrl.protocol !== "https:") {
       throw new Error("external_login_flow_blocked");
     }
-    await existingAccountLink.click();
+    await checkpoint("before_existing_account_click");
+    await existingAccountLink.click({ timeout: 10000 });
+    await page.waitForURL(url => url.hostname === school.canvasDomain && url.pathname === "/login/canvas", { timeout: 10000 }).catch(() => {});
     await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await page.waitForTimeout(750);
+    await checkpoint("after_existing_account_click");
   } else {
     // Retain support for schools that present a direct Parent login choice.
     const controlSelector = 'a, button, [role="link"], [role="button"]';
@@ -127,9 +162,15 @@ async function signInAsParent(page, school, credentials) {
         break;
       }
     }
-    if (!parentControl) throw new Error("unsupported_parent_login");
+    if (!parentControl) {
+      await checkpoint("no_parent_control_found");
+      throw new Error("unsupported_parent_login");
+    }
+    await checkpoint("before_parent_control_click");
     await parentControl.frame.locator(controlSelector).nth(parentControl.index).click();
     await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await page.waitForTimeout(750);
+    await checkpoint("after_parent_control_click");
   }
 
   const username = page.locator("#pseudonym_session_unique_id, input[name='pseudonym_session[unique_id]']").first();
@@ -138,9 +179,11 @@ async function signInAsParent(page, school, credentials) {
     await username.waitFor({ state: "visible", timeout: 10000 });
     await password.waitFor({ state: "visible", timeout: 10000 });
   } catch {
+    await checkpoint("expected_canvas_login_fields_not_found");
     throw new Error(stopCode(page) || "unsupported_parent_login");
   }
 
+  await checkpoint("canvas_login_fields_found");
   const formAction = await username.evaluate(input => input.form?.action || location.href);
   if (new URL(formAction).hostname !== school.canvasDomain) {
     throw new Error("external_login_flow_blocked");
