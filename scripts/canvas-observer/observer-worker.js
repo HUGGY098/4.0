@@ -56,7 +56,7 @@ async function signInAsParent(page, school, credentials) {
             element.innerText,
             element.getAttribute("aria-label"),
             element.getAttribute("title")
-          ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim().slice(0, 160)
+          ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 160)
         };
       })
       .filter(candidate => candidate.visible));
