@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "scripts/canvas-observer/**"
+      - "api/canvas-learning-items.js"
+      - "api/canvas-observer-ingest.js"
+      - "api/canvas-agenda-analyze.js"
       - ".github/workflows/canvas-assignment-reader-tests.yml"
   push:
     branches:
@@ -33,6 +36,8 @@ jobs:
           node --check scripts/canvas-observer/observer-worker.js
           node --check api/canvas-observer-worker.js
           node --check api/canvas-observer-ingest.js
+          node --check api/canvas-learning-items.js
+          node --check api/canvas-agenda-analyze.js
       - name: Run Canvas reader tests
         run: |
           node --test scripts/canvas-observer/assignment-reader.test.js
