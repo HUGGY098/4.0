@@ -9,15 +9,11 @@ import {
   Layers,
   ListChecks,
   Calendar,
-  Apple,
   Trash2,
   Circle,
   CircleCheck,
   Loader2,
-  UploadCloud,
-  BookOpen,
 } from "lucide-react";
-import { readCanvasLearningContent } from "../../scripts/canvas-observer/learning-content-reader.js";
 
 import AddEventDialog from "../components/Schedule/AddEventDialog";
 import { Button } from "../components/ui/button";
@@ -78,12 +74,6 @@ export default function Schedule() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [pageError, setPageError] = useState("");
   const [updatingIds, setUpdatingIds] = useState([]);
-  const [learningItems, setLearningItems] = useState([]);
-  const [canvasUrl, setCanvasUrl] = useState("");
-  const [canvasFile, setCanvasFile] = useState(null);
-  const [canvasPreview, setCanvasPreview] = useState([]);
-  const [canvasNotice, setCanvasNotice] = useState("");
-  const [canvasBusy, setCanvasBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,17 +89,6 @@ export default function Schedule() {
       if (error) throw error;
 
       setEvents(data || []);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.access_token) {
-        const learningResponse = await fetch("/api/canvas-learning-items", {
-          headers: { Authorization: "Bearer " + session.access_token }
-        });
-        const learningResult = await learningResponse.json();
-        if (!learningResponse.ok) throw new Error(learningResult.error || "Couldn't load Canvas study topics.");
-        setLearningItems(learningResult.items || []);
-      } else {
-        setLearningItems([]);
-      }
     } catch (error) {
       console.error("Failed loading events:", error);
       setPageError(error?.message || "Couldn't load your schedule.");
@@ -122,54 +101,6 @@ export default function Schedule() {
     load();
   }, [load]);
 
-
-  const prepareCanvasImport = async () => {
-    setPageError("");
-    setCanvasNotice("");
-    setCanvasPreview([]);
-    if (!canvasFile) return setPageError("Choose a saved Canvas HTML page.");
-    if (canvasFile.size > 5 * 1024 * 1024) return setPageError("The HTML file must be 5 MB or smaller.");
-    let pageUrl;
-    try { pageUrl = new URL(canvasUrl); }
-    catch { return setPageError("Enter the HTTPS Canvas course or weekly-page URL."); }
-    if (pageUrl.protocol !== "https:" || !/\/courses\/\d+/.test(pageUrl.pathname) || pageUrl.username || pageUrl.password || pageUrl.search || pageUrl.hash) {
-      return setPageError("Use a clean HTTPS Canvas course/page URL without query parameters.");
-    }
-    try {
-      const html = await canvasFile.text();
-      const document = new DOMParser().parseFromString(html, "text/html");
-      const result = readCanvasLearningContent(document, pageUrl.toString());
-      const extracted = [...result.assignments, ...result.assessments, ...result.tasks, ...result.studyTopics, ...result.classActivities];
-      setCanvasPreview(extracted);
-      setCanvasNotice(extracted.length ? "Found " + extracted.length + " items. Review them, then add them to your Schedule." : "No supported items found on this page. Try a weekly agenda or Canvas assignments page.");
-    } catch {
-      setPageError("Couldn't read that HTML file.");
-    }
-  };
-
-  const importCanvasItems = async () => {
-    if (!canvasPreview.length) return;
-    setCanvasBusy(true);
-    setPageError("");
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error("Please sign in again.");
-      const response = await fetch("/api/canvas-learning-items", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
-        body: JSON.stringify({ items: canvasPreview })
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Canvas import failed.");
-      setCanvasNotice("Imported " + result.saved + " Canvas items. Added " + (result.calendarEventsCreated || 0) + " items to your Schedule.");
-      setCanvasPreview([]);
-      await load();
-    } catch (error) {
-      setPageError(error.message || "Canvas import failed.");
-    } finally {
-      setCanvasBusy(false);
-    }
-  };
 
   const toggleCompletion = async (event) => {
     if (updatingIds.includes(event.id)) return;
@@ -208,16 +139,6 @@ export default function Schedule() {
       );
     }
   };
-
-  const studyTopicsByCourse = useMemo(() => {
-    const groups = new Map();
-    for (const item of learningItems.filter((entry) => entry.kind === "study_topic")) {
-      const course = item.course_name || "Course not specified";
-      if (!groups.has(course)) groups.set(course, []);
-      groups.get(course).push(item);
-    }
-    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [learningItems]);
 
   const grouped = useMemo(() => {
     const now = new Date();
@@ -399,24 +320,6 @@ export default function Schedule() {
       </div>
 
 
-      <section className="mb-6 rounded-2xl border border-border bg-card p-5">
-        <div className="mb-2 flex items-center gap-2"><UploadCloud className="size-5 text-primary" /><h2 className="font-semibold">Import from Canvas</h2></div>
-        <p className="mb-4 text-sm text-muted-foreground">Add Canvas assignments, quizzes, homework, and study topics directly to this Schedule. Choose a saved Canvas page and preview the results before importing.</p>
-        <label className="mb-1 block text-xs font-medium" htmlFor="schedule-canvas-url">Canvas page URL</label>
-        <input id="schedule-canvas-url" value={canvasUrl} onChange={event => setCanvasUrl(event.target.value)} placeholder="https://school.instructure.com/courses/123/pages/weekly-agenda" className="mb-3 w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm" />
-        <label className="mb-1 block text-xs font-medium" htmlFor="schedule-canvas-file">Saved Canvas HTML file</label>
-        <input id="schedule-canvas-file" type="file" accept=".html,.htm,text/html" onChange={event => { setCanvasFile(event.target.files?.[0] || null); setCanvasPreview([]); setCanvasNotice(""); }} className="block w-full text-sm" />
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={prepareCanvasImport} disabled={!canvasFile || !canvasUrl.trim()}>Preview Canvas page</Button>
-          {canvasPreview.length > 0 && <Button size="sm" onClick={importCanvasItems} disabled={canvasBusy}>{canvasBusy ? "Importing..." : "Add " + canvasPreview.length + " items to Schedule"}</Button>}
-        </div>
-        {canvasNotice && <p className="mt-3 text-sm text-muted-foreground">{canvasNotice}</p>}
-        {canvasPreview.length > 0 && <div className="mt-3 max-h-64 space-y-2 overflow-y-auto rounded-xl border border-border p-3">
-          {canvasPreview.map((item, index) => <div key={item.kind + "-" + index} className="flex flex-wrap justify-between gap-2 text-sm">
-            <span>{item.title}{item.dueText ? " · " + item.dueText : ""}</span><span className="rounded-full bg-muted px-2 py-1 text-xs">{item.kind.replace("_", " ")}</span>
-          </div>)}
-        </div>}
-      </section>
       {pageError && (
         <p
           role="alert"
@@ -548,30 +451,6 @@ export default function Schedule() {
         ))
       )}
 
-
-      {studyTopicsByCourse.length > 0 && (
-        <section className="mb-6 rounded-2xl border border-border bg-card p-5">
-          <div className="mb-3 flex items-center gap-2">
-            <BookOpen className="size-5 text-emerald-600" />
-            <h2 className="font-semibold">Study topics from Canvas</h2>
-          </div>
-          <div className="space-y-4">
-            {studyTopicsByCourse.map(([courseName, topics]) => (
-              <div key={courseName}>
-                <h3 className="mb-2 text-sm font-semibold">{courseName}</h3>
-                <div className="space-y-2">
-                  {topics.map(item => (
-                    <div key={item.id} className="rounded-lg bg-muted/50 px-3 py-2">
-                      <p className="text-sm font-medium">{item.title}</p>
-                      {item.section && <p className="mt-1 text-xs text-muted-foreground">{item.section}</p>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       <AddEventDialog
         open={dialogOpen}
