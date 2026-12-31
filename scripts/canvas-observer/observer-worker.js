@@ -572,7 +572,7 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
   if (!result) return { items: [], duplicate: false, skippedRateLimit: true };
   seenContentHashes.add(contentHash);
   // Keep requests below the free-tier burst rate to avoid repeated 429 backoffs.
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  await new Promise(resolve => setTimeout(resolve, 2500));
   return { items: Array.isArray(result?.items) ? result.items : [], duplicate: false };
 }
 
