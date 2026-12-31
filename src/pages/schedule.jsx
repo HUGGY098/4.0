@@ -380,14 +380,6 @@ export default function Schedule() {
             Google
           </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => alert("Apple Calendar sync coming soon")}
-          >
-            <Apple className="mr-2 size-4" />
-            Apple
-          </Button>
 
           <Button
             variant="outline"
