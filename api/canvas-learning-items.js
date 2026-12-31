@@ -108,6 +108,7 @@ export default async function handler(req, res) {
 
       const canvasCourseId = positiveId(raw.canvasCourseId);
       const canvasResourceId = positiveId(raw.canvasResourceId);
+      const startAt = dateValue(raw.startAt);
       const dueAt = dateValue(raw.dueAt);
       let sourceUrl = null;
       if (raw.url) {
@@ -127,6 +128,7 @@ export default async function handler(req, res) {
         courseName: clean(raw.courseName, 250) || null,
         canvasCourseId,
         canvasResourceId,
+        startAt,
         dueAt,
         dueText: clean(raw.dueText, 250) || null,
         dayLabel: clean(raw.day, 60) || null,
@@ -145,6 +147,7 @@ export default async function handler(req, res) {
         kind: item.kind,
         title: item.title,
         course_name: item.courseName,
+        start_at: item.startAt,
         due_at: item.dueAt,
         due_text: item.dueText,
         day_label: item.dayLabel,
@@ -162,7 +165,7 @@ export default async function handler(req, res) {
     const uniqueRows = [...new Map(rows.map(row => [row.source_key, row])).values()];
     const { data, error } = await admin.from("canvas_learning_items")
       .upsert(uniqueRows, { onConflict: "user_id,source_key" })
-      .select("id,event_id,kind,title,course_name,due_at,due_text,published,needs_review");
+      .select("id,event_id,kind,title,course_name,start_at,due_at,due_text,published,needs_review");
     if (error) throw error;
 
     let calendarEventsCreated = 0;
@@ -174,6 +177,7 @@ export default async function handler(req, res) {
         title: item.title,
         type: item.kind === "assessment" ? "exam" : "assignment",
         course: item.course_name || "",
+        start_time: item.start_at || item.due_at,
         end_time: item.due_at,
         source: "canvas",
         importance_score: priorityScore(item.kind, item.title, item.due_at)
