@@ -534,7 +534,7 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
     const doc = new DOMParser().parseFromString(html, "text/html");
     doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
     return String(doc.body?.innerText || doc.body?.textContent || "")
-      .replace(/\\s+/g, " ").trim().slice(0, 12000);
+      .replace(/\s+/g, " ").trim().slice(0, 12000);
   }, { html });
 
   if (!extractedText) return { items: [], duplicate: false };
