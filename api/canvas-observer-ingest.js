@@ -47,8 +47,8 @@ function verifyLease(token) {
 
 function sourceKey(item, schoolId) {
   const stable = item.canvasResourceId
-    ? [schoolId, item.canvasCourseId || "", item.canvasResourceId].join(":")
-    : [schoolId, item.canvasCourseId || "", item.dayLabel || "", item.title.toLowerCase()].join(":");
+    ? [schoolId, item.kind, item.canvasCourseId || "", item.canvasResourceId].join(":")
+    : [schoolId, item.kind, item.canvasCourseId || "", item.dayLabel || "", item.section || "", item.title.toLowerCase()].join(":");
   return crypto.createHash("sha256").update(stable).digest("hex");
 }
 function priorityScore(kind, title, dueAt) {
