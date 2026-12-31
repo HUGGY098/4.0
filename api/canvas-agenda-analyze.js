@@ -71,14 +71,9 @@ Source URL: ${sourceUrl}
 PAGE TEXT:
 ${contentText}`;
 
-    const userContent = [{ type: "text", text: instructions }];
-    for (const image of imageParts) {
-      userContent.push({
-        type: "image_url",
-        image_url: { url: `data:${image.mimeType};base64,${image.data}` }
-      });
-    }
-
+    // The configured gpt-oss-120b model is text-only. Sending image_url
+    // content to it causes Groq HTTP 400 responses for Canvas pages that
+    // contain embedded images. Keep extraction on the supported text path.
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -87,7 +82,7 @@ ${contentText}`;
       },
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
-        messages: [{ role: "user", content: userContent }],
+        messages: [{ role: "user", content: instructions }],
         response_format: { type: "json_object" },
         temperature: 0.1,
         max_tokens: 2200
