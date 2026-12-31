@@ -15,6 +15,9 @@ on:
       - feat/canvas-learning-content-import
     paths:
       - "scripts/canvas-observer/**"
+      - "api/canvas-learning-items.js"
+      - "api/canvas-observer-ingest.js"
+      - "api/canvas-agenda-analyze.js"
       - ".github/workflows/canvas-assignment-reader-tests.yml"
 
 permissions:
