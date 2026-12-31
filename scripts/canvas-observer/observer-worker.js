@@ -530,49 +530,16 @@ async function extractAgendaItems(page, html, course) {
 
 
 async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, seenContentHashes) {
-  const extracted = await context.pages()[0].evaluate(({ html }) => {
+  const extractedText = await context.pages()[0].evaluate(({ html }) => {
     const doc = new DOMParser().parseFromString(html, "text/html");
     doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
-    const text = String(doc.body?.innerText || doc.body?.textContent || "")
-      .replace(/\s+/g, " ").trim().slice(0, 18000);
-    const embeddedImages = [...doc.querySelectorAll("img[src]")].map(image => ({
-      src: image.getAttribute("src"),
-      alt: String(image.getAttribute("alt") || "").slice(0, 200)
-    }));
-    const linkedImages = [...doc.querySelectorAll("a[href]")].filter(link =>
-      /\\.(?:png|jpe?g|webp|gif)(?:[?#]|$)/i.test(link.getAttribute("href") || "")
-    ).map(link => ({ src: link.getAttribute("href"), alt: String(link.innerText || "").slice(0, 200) }));
-    const images = [...embeddedImages, ...linkedImages]
-      .filter(image => image.src)
-      .filter((image, index, all) => all.findIndex(candidate => candidate.src === image.src) === index)
-      .slice(0, 8);
-    return { text, images };
+    return String(doc.body?.innerText || doc.body?.textContent || "")
+      .replace(/\s+/g, " ").trim().slice(0, 12000);
   }, { html });
 
-  const origin = `https://${school.canvasDomain}`;
-  const images = [];
-  for (const image of extracted.images) {
-    try {
-      const url = new URL(image.src, origin);
-      if (url.protocol !== "https:" || url.hostname !== school.canvasDomain) continue;
-      const response = await context.request.get(url.toString(), { timeout: TIMEOUT });
-      if (!response.ok()) continue;
-      const type = String(response.headers()["content-type"] || "").split(";")[0].toLowerCase();
-      if (!type.startsWith("image/")) continue;
-      const bytes = await response.body();
-      if (!bytes.length || bytes.length > 1_200_000) continue;
-      images.push({
-        mimeType: type,
-        data: bytes.toString("base64"),
-        alt: image.alt
-      });
-      if (images.length >= 2) break;
-    } catch { /* Ignore inaccessible or oversized embedded images. */ }
-  }
+  if (!extractedText) return { items: [], duplicate: false };
 
-  if (!extracted.text && !images.length) return { items: [], duplicate: false };
-
-  const contentHash = createHash("sha256").update(extracted.text).digest("hex");
+  const contentHash = createHash("sha256").update(extractedText).digest("hex");
   if (seenContentHashes.has(contentHash)) {
     console.log("Canvas agenda duplicate page skipped:", JSON.stringify({ course: course.name, page: pageInfo.title }));
     return { items: [], duplicate: true };
@@ -585,9 +552,8 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
         body: JSON.stringify({
           courseName: course.name,
           pageTitle: pageInfo.title || "",
-          sourceUrl: `${origin}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
-          contentText: extracted.text,
-          images
+          sourceUrl: `https://${school.canvasDomain}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
+          contentText: extractedText
         })
       });
       break;
@@ -602,7 +568,8 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
     }
   }
   seenContentHashes.add(contentHash);
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  // Keep requests below the free-tier burst rate to avoid repeated 429 backoffs.
+  await new Promise(resolve => setTimeout(resolve, 2500));
   return { items: Array.isArray(result?.items) ? result.items : [], duplicate: false };
 }
 
