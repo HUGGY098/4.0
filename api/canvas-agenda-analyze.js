@@ -85,7 +85,9 @@ ${contentText}`;
         messages: [{ role: "user", content: instructions }],
         response_format: { type: "json_object" },
         temperature: 0.1,
-        max_tokens: 2200
+        // GPT-OSS uses max_completion_tokens rather than the legacy max_tokens field.
+        max_completion_tokens: 2200,
+        reasoning_effort: "low"
       }),
       signal: AbortSignal.timeout(45_000)
     });
