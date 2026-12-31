@@ -450,9 +450,28 @@ async function canvasGetAll(context, domain, path, maxPages = 10) {
 
 async function extractAgendaItems(page, html, course) {
   if (!html) return [];
-  return page.evaluate(({ html, courseId, courseName, baseUrl }) => {
+  return page.evaluate(({ html, courseId, courseName, baseUrl, pageTitle }) => {
     const parsedDocument = new DOMParser().parseFromString(html, "text/html");
     const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, 1000);
+    const explicitDate = value => {
+      const text = String(value || "");
+      const numeric = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+      if (numeric) {
+        const month = Number(numeric[1]), day = Number(numeric[2]);
+        let year = Number(numeric[3]);
+        if (year < 100) year += year >= 70 ? 1900 : 2000;
+        const date = new Date(year, month - 1, day, 12, 0, 0);
+        if (date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day) return date.toISOString();
+      }
+      const named = text.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2}),?\s+(\d{4})\b/i);
+      if (named) {
+        const month = new Date(Date.parse(named[1] + " 1, 2000")).getMonth();
+        const date = new Date(Number(named[3]), month, Number(named[2]), 12, 0, 0);
+        if (!Number.isNaN(date.getTime())) return date.toISOString();
+      }
+      return null;
+    };
+    let dateContext = explicitDate(pageTitle);
     const headings = [...parsedDocument.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading],strong,b")];
     const output = [];
     const dayPattern = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
@@ -464,6 +483,7 @@ async function extractAgendaItems(page, html, course) {
     let day = null;
     for (const heading of headings) {
       const headingText = clean(heading.textContent);
+      dateContext = explicitDate(headingText) || dateContext;
       if (dayPattern.test(headingText)) {
         day = headingText.match(dayPattern)[0];
         continue;
@@ -502,20 +522,25 @@ async function extractAgendaItems(page, html, course) {
             }
           } catch {}
         }
-        const dueText = title.match(/\b(?:due|by)\s+(?:BOC\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^,.;]*/i)?.[0] || null;
+        const dueText = title.match(/\b(?:due|by)\s+(?:BOC\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^,.;]*/i)?.[0] ||
+          title.match(/\b(?:due|by)\s+[^,.;]{3,40}/i)?.[0] || null;
+        const explicitItemDate = explicitDate(title);
+        const dueAt = time?.getAttribute("datetime") || explicitItemDate || (/assignments? due/i.test(headingText) ? dateContext : null);
+        const startAt = time?.getAttribute("datetime") || dateContext;
         output.push({
           kind: group.kind,
           title,
           courseName,
           canvasCourseId: courseId,
-          dueAt: time?.getAttribute("datetime") || null,
+          startAt,
+          dueAt,
           dueText,
           day,
           section: headingText,
           sourceText: title,
           url,
           published: null,
-          needsReview: Boolean(dueText && !time?.getAttribute("datetime"))
+          needsReview: Boolean(dueText && !dueAt)
         });
       }
     }
@@ -524,6 +549,7 @@ async function extractAgendaItems(page, html, course) {
     courseId: course.id,
     courseName: course.name,
     baseUrl: `https://${course.domain}/courses/${course.id}`,
+    pageTitle: course.pageTitle || "",
     html
   });
 }
@@ -643,6 +669,7 @@ async function collectStudentData(context, page, school, student) {
           courseName: course.name,
           canvasCourseId: course.id,
           canvasResourceId: Number(assignment.id),
+          startAt: assignment.unlock_at || null,
           dueAt: assignment.due_at || null,
           url: assignment.html_url || `https://${school.canvasDomain}/courses/${course.id}/assignments/${assignment.id}`,
           published: assignment.published !== false,
@@ -661,7 +688,8 @@ async function collectStudentData(context, page, school, student) {
           courseName: course.name,
           canvasCourseId: course.id,
           canvasResourceId: Number(quiz.id),
-          dueAt: quiz.due_at || null,
+          startAt: quiz.unlock_at || null,
+          dueAt: quiz.due_at || quiz.lock_at || null,
           url: quiz.html_url || `https://${school.canvasDomain}/courses/${course.id}/quizzes/${quiz.id}`,
           published: quiz.published !== false,
           sourceText: quiz.title
@@ -766,7 +794,7 @@ async function collectStudentData(context, page, school, student) {
 
         // Keep deterministic extraction as a fallback, then ask the AI to
         // interpret the complete page and any embedded agenda images.
-        const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain });
+        const agenda = await extractAgendaItems(page, detail.body, { ...course, domain: school.canvasDomain, pageTitle: pageInfo.title });
         for (const item of agenda) {
           items.push(item);
           if (item.kind === "task") stats.pageTasks++;
@@ -792,6 +820,7 @@ async function collectStudentData(context, page, school, student) {
               title,
               courseName: course.name,
               canvasCourseId: course.id,
+              startAt: raw.startAt || null,
               dueAt: raw.dueAt || null,
               dueText: raw.dueText || null,
               day: raw.day || null,
@@ -844,6 +873,7 @@ async function collectStudentData(context, page, school, student) {
     deduped.set(key, {
       ...other,
       ...winner,
+      startAt: winner.startAt || other.startAt || null,
       dueAt: winner.dueAt || other.dueAt || null,
       dueText: winner.dueText || other.dueText || null,
       url: winner.url || other.url || null,
