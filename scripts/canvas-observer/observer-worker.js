@@ -529,7 +529,15 @@ async function extractAgendaItems(page, html, course) {
 }
 
 
+// A Groq 429 is a worker-wide signal: repeated page retries only multiply the
+// provider cooldown and can keep a school sync running for many minutes.
+let groqRateLimitedForRun = false;
+let groqRateLimitNoticeLogged = false;
+
 async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, seenContentHashes) {
+  if (groqRateLimitedForRun) {
+    return { items: [], duplicate: false, skippedRateLimit: true };
+  }
   const extractedText = await context.pages()[0].evaluate(({ html }) => {
     const doc = new DOMParser().parseFromString(html, "text/html");
     doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
@@ -544,29 +552,24 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
     console.log("Canvas agenda duplicate page skipped:", JSON.stringify({ course: course.name, page: pageInfo.title }));
     return { items: [], duplicate: true };
   }
-  let result;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      result = await apiJson(`${BASE_URL}/api/canvas-agenda-analyze`, {
-        method: "POST",
-        body: JSON.stringify({
-          courseName: course.name,
-          pageTitle: pageInfo.title || "",
-          sourceUrl: `https://${school.canvasDomain}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
-          contentText: extractedText
-        })
-      });
-      break;
-    } catch (error) {
-      if (error.code !== "GROQ_HTTP_429" || attempt === 3) throw error;
-      const waits = [2000, 5000, 12000];
-      const waitMs = Math.max(Number(error.retryAfterMs) || 0, waits[attempt]);
-      console.warn("Groq rate limit reached; retrying Canvas page:", JSON.stringify({
-        course: course.name, page: pageInfo.title, attempt: attempt + 1, waitMs
-      }));
-      await new Promise(resolve => setTimeout(resolve, waitMs));
+  const result = await apiJson(`${BASE_URL}/api/canvas-agenda-analyze`, {
+    method: "POST",
+    body: JSON.stringify({
+      courseName: course.name,
+      pageTitle: pageInfo.title || "",
+      sourceUrl: `https://${school.canvasDomain}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
+      contentText: extractedText
+    })
+  }).catch(error => {
+    if (error.code !== "GROQ_HTTP_429") throw error;
+    groqRateLimitedForRun = true;
+    if (!groqRateLimitNoticeLogged) {
+      groqRateLimitNoticeLogged = true;
+      console.warn("Groq rate limit reached; pausing AI extraction for the rest of this worker run. Continuing deterministic Canvas extraction.");
     }
-  }
+    return null;
+  });
+  if (!result) return { items: [], duplicate: false, skippedRateLimit: true };
   seenContentHashes.add(contentHash);
   // Keep requests below the free-tier burst rate to avoid repeated 429 backoffs.
   await new Promise(resolve => setTimeout(resolve, 2500));
