@@ -18,7 +18,7 @@ async function apiJson(url, options = {}) {
     signal: AbortSignal.timeout(30_000)
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `4.0 API returned ${response.status}`);
+  if (!response.ok) throw new Error(data.code ? `${data.error || "4.0 API request failed"} [${data.code}]` : (data.error || `4.0 API returned ${response.status}`));
   return data;
 }
 
@@ -631,7 +631,7 @@ async function collectStudentData(context, page, school, student) {
   const courseResults = [];
   for (const course of uniqueCourses) {
     const stats = { course: course.name || `Canvas course ${course.id}`, courseId: course.id,
-      assignments: 0, quizzes: 0, pageTasks: 0, studyTopics: 0, status: "checked" };
+      assignments: 0, quizzes: 0, pageTasks: 0, studyTopics: 0, aiPages: 0, aiFailures: 0, status: "checked" };
     try {
       const assignments = await canvasGetAll(context, school.canvasDomain,
         `/api/v1/courses/${course.id}/assignments?per_page=100&order_by=due_at`);
@@ -672,8 +672,16 @@ async function collectStudentData(context, page, school, student) {
       // Canvas agendas are often embedded in the course homepage, syllabus,
       // or a page linked from a module rather than a page titled "Agenda".
       const pageRefs = new Map();
-      const addPageRef = (url, title = "") => {
-        if (url) pageRefs.set(String(url), { url: String(url), title: String(title || "") });
+      const addPageRef = (url, title = "", updatedAt = null, moduleName = "") => {
+        if (!url) return;
+        const key = String(url);
+        const previous = pageRefs.get(key);
+        pageRefs.set(key, {
+          url: key,
+          title: String(title || previous?.title || ""),
+          updatedAt: updatedAt || previous?.updatedAt || null,
+          moduleName: String(moduleName || previous?.moduleName || "")
+        });
       };
 
       const courseDetail = await canvasGet(context, school.canvasDomain,
@@ -691,7 +699,7 @@ async function collectStudentData(context, page, school, student) {
       const pages = await canvasGetAll(context, school.canvasDomain,
         `/api/v1/courses/${course.id}/pages?per_page=100`).catch(() => []);
       for (const pageInfo of pages || []) {
-        if (pageInfo?.url) addPageRef(pageInfo.url, pageInfo.title);
+        if (pageInfo?.url) addPageRef(pageInfo.url, pageInfo.title, pageInfo.updated_at);
       }
 
       // Module items commonly link to the teacher's weekly agenda page.
@@ -703,18 +711,46 @@ async function collectStudentData(context, page, school, student) {
           `/api/v1/courses/${course.id}/modules/${moduleInfo.id}/items?per_page=100`).catch(() => []);
         for (const moduleItem of moduleItems || []) {
           if (moduleItem?.type === "Page" && moduleItem.page_url) {
-            addPageRef(moduleItem.page_url, moduleItem.title);
+            addPageRef(moduleItem.page_url, moduleItem.title, moduleItem.updated_at, moduleInfo.name);
           }
         }
       }
 
-      // Read a bounded set of pages, prioritizing agenda-like titles but also
-      // checking other pages because teachers often name them by weekday/date.
+      // Prioritize likely current agenda pages rather than relying on Canvas's
+      // arbitrary API order, which often places old units before current work.
+      const pageDate = value => {
+        const match = String(value || "").match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+        if (!match) return 0;
+        const year = Number(match[3].length === 2 ? `20${match[3]}` : match[3]);
+        return Date.UTC(year, Number(match[1]) - 1, Number(match[2]));
+      };
+      const pageSequence = value => {
+        const text = String(value || "");
+        const unit = text.match(/\bunit\s*(\d+)\b/i);
+        const week = text.match(/\bweek\s*(\d+)\b/i);
+        return { unit: unit ? Number(unit[1]) : 0, week: week ? Number(week[1]) : 0 };
+      };
       const rankedPages = [...pageRefs.values()].sort((a, b) => {
-        const score = value => /agenda|weekly|week|planner|homework|calendar|today|monday|tuesday|wednesday|thursday|friday/i.test(value) ? 0 : 1;
-        return score(a.title + " " + a.url) - score(b.title + " " + b.url);
+        const aText = `${a.title} ${a.url} ${a.moduleName}`;
+        const bText = `${b.title} ${b.url} ${b.moduleName}`;
+        const agendaScore = value => /agenda|weekly|week|planner|homework|calendar|today|monday|tuesday|wednesday|thursday|friday/i.test(value) ? 1 : 0;
+        const agendaDifference = agendaScore(bText) - agendaScore(aText);
+        if (agendaDifference) return agendaDifference;
+        const dateDifference = pageDate(bText) - pageDate(aText);
+        if (dateDifference) return dateDifference;
+        const aSequence = pageSequence(aText);
+        const bSequence = pageSequence(bText);
+        if (bSequence.unit !== aSequence.unit) return bSequence.unit - aSequence.unit;
+        if (bSequence.week !== aSequence.week) return bSequence.week - aSequence.week;
+        return Date.parse(b.updatedAt || "") - Date.parse(a.updatedAt || "");
       }).slice(0, 30);
-      for (const pageInfo of rankedPages.slice(0, 8)) {
+      const pagesToInspect = rankedPages.slice(0, 12);
+      console.log("Canvas agenda page selection:", JSON.stringify({
+        course: course.name,
+        availablePages: pageRefs.size,
+        selectedPages: pagesToInspect.map(item => item.title).slice(0, 12)
+      }));
+      for (const pageInfo of pagesToInspect) {
         const detail = await canvasGet(context, school.canvasDomain,
           `/api/v1/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`).catch(() => null);
         if (!detail?.body) continue;
@@ -759,8 +795,11 @@ async function collectStudentData(context, page, school, student) {
           }
           stats.aiPages = (stats.aiPages || 0) + 1;
         } catch (error) {
+          stats.aiFailures++;
           console.error("Canvas agenda AI analysis skipped:", JSON.stringify({
-            course: course.name, page: pageInfo.title, reason: String(error.message || error).slice(0, 140)
+            course: course.name,
+            page: pageInfo.title,
+            reason: String(error.message || error).slice(0, 180)
           }));
         }
       }
@@ -794,6 +833,8 @@ async function collectStudentData(context, page, school, student) {
     coursesPartial: courseResults.filter(course => course.status !== "checked").length,
     coursesWithoutItems: courseResults.filter(course =>
       !course.assignments && !course.quizzes && !course.pageTasks && !course.studyTopics).length,
+    aiPagesAnalyzed: courseResults.reduce((total, course) => total + course.aiPages, 0),
+    aiPageFailures: courseResults.reduce((total, course) => total + course.aiFailures, 0),
     rawItems: items.length,
     uniqueItems: deduped.size
   }));

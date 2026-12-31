@@ -11,7 +11,7 @@ function clean(value, max = 18000) {
 }
 
 function validDate(value) {
-  if (typeof value !== "string" || !/(?:[zZ]|[+-]\\d{2}:?\\d{2})$/.test(value)) return null;
+  if (typeof value !== "string" || !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(value)) return null;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
@@ -97,12 +97,26 @@ ${contentText}`;
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      console.error("Canvas agenda AI provider error:", response.status, payload?.error?.message || "unknown");
-      return res.status(502).json({ error: "Canvas agenda AI analysis failed." });
+      const providerCode = `GROQ_HTTP_${response.status}`;
+      console.error("Canvas agenda AI provider error:", response.status, clean(payload?.error?.message || "unknown", 300));
+      return res.status(502).json({
+        error: "Canvas agenda AI provider request failed.",
+        code: providerCode
+      });
     }
 
     const raw = payload?.choices?.[0]?.message?.content;
-    const parsed = typeof raw === "string" ? JSON.parse(raw) : null;
+    if (typeof raw !== "string") {
+      console.error("Canvas agenda AI response did not contain message text.");
+      return res.status(502).json({ error: "Canvas agenda AI returned an empty response.", code: "AI_EMPTY_RESPONSE" });
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      console.error("Canvas agenda AI response was not valid JSON.");
+      return res.status(502).json({ error: "Canvas agenda AI returned invalid JSON.", code: "AI_INVALID_JSON" });
+    }
     const allowedKinds = new Set(["task", "assignment", "assessment", "study_topic", "class_activity"]);
     const items = (Array.isArray(parsed?.items) ? parsed.items : []).slice(0, 100)
       .map(item => ({
@@ -119,7 +133,11 @@ ${contentText}`;
       .filter(item => item.kind && item.title);
     return res.status(200).json({ items });
   } catch (error) {
+    const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
     console.error("Canvas agenda AI analysis failed:", String(error?.message || error).slice(0, 200));
-    return res.status(500).json({ error: "Canvas agenda AI analysis failed." });
+    return res.status(timedOut ? 504 : 500).json({
+      error: timedOut ? "Canvas agenda AI request timed out." : "Canvas agenda AI analysis failed.",
+      code: timedOut ? "GROQ_TIMEOUT" : "AI_INTERNAL_ERROR"
+    });
   }
 }
