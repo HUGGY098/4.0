@@ -577,7 +577,6 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
     console.log("Canvas agenda duplicate page skipped:", JSON.stringify({ course: course.name, page: pageInfo.title }));
     return { items: [], duplicate: true };
   }
-  seenContentHashes.add(contentHash);
   let result;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
@@ -602,6 +601,7 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, 
       await new Promise(resolve => setTimeout(resolve, waitMs));
     }
   }
+  seenContentHashes.add(contentHash);
   await new Promise(resolve => setTimeout(resolve, 1200));
   return { items: Array.isArray(result?.items) ? result.items : [], duplicate: false };
 }
