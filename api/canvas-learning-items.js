@@ -30,10 +30,24 @@ function sourceKey(item) {
   // Canvas course/resource IDs are only unique within a Canvas instance.
   // Include the school scope so two schools cannot collide for one 4.0 user.
   const stable = item.canvasResourceId
-    ? [item.schoolId || "manual", item.kind, item.canvasCourseId || "", item.canvasResourceId].join(":")
-    : [item.schoolId || "manual", item.kind, item.canvasCourseId || "", item.dayLabel || "", item.section || "", item.title.toLowerCase()].join(":");
+    ? [item.schoolId || "manual", item.canvasCourseId || "", item.canvasResourceId].join(":")
+    : [item.schoolId || "manual", item.canvasCourseId || "", item.dayLabel || "", item.title.toLowerCase()].join(":");
   return crypto.createHash("sha256").update(stable).digest("hex");
 }
+function priorityScore(kind, title, dueAt) {
+  const text = String(title || "").toLowerCase();
+  let score = kind === "assessment" || /\b(test|quiz|exam|assessment)\b/.test(text) ? 9
+    : /\b(project|presentation|essay|research paper)\b/.test(text) ? 7
+    : 6;
+  if (dueAt) {
+    const hours = (new Date(dueAt).getTime() - Date.now()) / 3600000;
+    if (hours < 0) score += 2;
+    else if (hours <= 24) score += 2;
+    else if (hours <= 72) score += 1;
+  }
+  return Math.max(1, Math.min(10, score));
+}
+
 
 async function authenticatedUser(req) {
   const header = String(req.headers.authorization || "");
@@ -162,33 +176,37 @@ export default async function handler(req, res) {
         course: item.course_name || "",
         end_time: item.due_at,
         source: "canvas",
-        importance_score: 5
+        importance_score: priorityScore(item.kind, item.title, item.due_at)
       };
 
       let eventId = item.event_id;
+      if (!eventId) {
+        let lookup = admin.from("events").select("id")
+          .eq("user_id", user.id).eq("source", "canvas")
+          .eq("title", item.title).eq("course", item.course_name || "");
+        lookup = item.due_at ? lookup.eq("end_time", item.due_at) : lookup.is("end_time", null);
+        const { data: existing, error: lookupError } = await lookup.limit(1).maybeSingle();
+        if (lookupError) throw lookupError;
+        eventId = existing?.id || null;
+      }
+
       if (eventId) {
-        const { error: updateError } = await admin.from("events")
-          .update({
-            title: eventPayload.title,
-            type: eventPayload.type,
-            course: eventPayload.course,
-            end_time: eventPayload.end_time,
-            source: "canvas"
-          })
+        const { error } = await admin.from("events").update(eventPayload)
           .eq("id", eventId).eq("user_id", user.id);
-        if (updateError) throw updateError;
+        if (error) throw error;
         calendarEventsUpdated++;
       } else {
-        const { data: created, error: insertError } = await admin.from("events")
-          .insert({ ...eventPayload, status: "pending" })
-          .select("id").single();
-        if (insertError) throw insertError;
-        eventId = created.id;
-        const { error: linkError } = await admin.from("canvas_learning_items")
-          .update({ event_id: eventId })
-          .eq("id", item.id).eq("user_id", user.id);
-        if (linkError) throw linkError;
+        const { data: createdEvent, error } = await admin.from("events")
+          .insert({ ...eventPayload, status: "pending" }).select("id").single();
+        if (error) throw error;
+        eventId = createdEvent.id;
         calendarEventsCreated++;
+      }
+
+      if (eventId !== item.event_id) {
+        const { error: linkError } = await admin.from("canvas_learning_items")
+          .update({ event_id: eventId }).eq("id", item.id).eq("user_id", user.id);
+        if (linkError) throw linkError;
       }
     }
 
