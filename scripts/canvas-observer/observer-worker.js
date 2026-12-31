@@ -733,7 +733,12 @@ async function collectStudentData(context, page, school, student) {
       const rankedPages = [...pageRefs.values()].sort((a, b) => {
         const aText = `${a.title} ${a.url} ${a.moduleName}`;
         const bText = `${b.title} ${b.url} ${b.moduleName}`;
-        const agendaScore = value => /agenda|weekly|week|planner|homework|calendar|today|monday|tuesday|wednesday|thursday|friday/i.test(value) ? 1 : 0;
+        const agendaScore = value => {
+          if (/assessment plan|current week|this week|week of/i.test(value)) return 3;
+          if (/weekly agenda|agenda|homework|planner|calendar|today/i.test(value)) return 2;
+          if (/monday|tuesday|wednesday|thursday|friday/i.test(value)) return 1;
+          return 0;
+        };
         const agendaDifference = agendaScore(bText) - agendaScore(aText);
         if (agendaDifference) return agendaDifference;
         const dateDifference = pageDate(bText) - pageDate(aText);
@@ -768,7 +773,13 @@ async function collectStudentData(context, page, school, student) {
           if (item.kind === "study_topic") stats.studyTopics++;
         }
 
-        try {
+        // Deterministic extraction handles ordinary weekly agendas. Reserve AI
+        // calls for pages it cannot interpret, image-heavy pages, and assessment plans.
+        const isAssessmentPlan = /assessment plan|test|quiz|exam/i.test(
+          `${pageInfo.title} ${pageInfo.moduleName} ${pageInfo.url}`
+        );
+        const needsAI = agenda.length === 0 || hasEmbeddedImages || isAssessmentPlan;
+        if (needsAI && (stats.aiPages + stats.aiFailures) < 3) try {
           const aiResult = await inspectAgendaPageWithAI(context, school, course, pageInfo, detail.body, seenAgendaContentHashes);
           if (aiResult.duplicate) continue;
           for (const raw of aiResult.items) {
@@ -811,20 +822,33 @@ async function collectStudentData(context, page, school, student) {
     courseResults.push(stats);
   }
 
-  // Collapse repeated page fragments within a course. Prefer entries that
-  // carry a real Canvas resource ID or an actual due date.
+  // Collapse the same assignment even when it appears as both a Canvas
+  // assignment and a task on a weekly agenda. Prefer the most specific kind.
+  const kindRank = { assessment: 5, assignment: 4, task: 3, study_topic: 2, class_activity: 1 };
   const deduped = new Map();
   for (const item of items) {
     const title = String(item.title || "").replace(/\s+/g, " ").trim().toLowerCase();
     if (!title) continue;
     const key = item.canvasResourceId
-      ? `${item.canvasCourseId}:resource:${item.kind}:${item.canvasResourceId}`
-      : `${item.canvasCourseId}:text:${item.kind}:${title}`;
+      ? `${item.canvasCourseId}:resource:${item.canvasResourceId}`
+      : `${item.canvasCourseId}:text:${item.day || ""}:${title}`;
     const existing = deduped.get(key);
-    if (!existing || (!existing.dueAt && item.dueAt) ||
-        (String(item.sourceText || "").length < String(existing.sourceText || "").length)) {
+    if (!existing) {
       deduped.set(key, item);
+      continue;
     }
+    const preferred = (kindRank[item.kind] || 0) > (kindRank[existing.kind] || 0) ||
+      (!existing.dueAt && item.dueAt);
+    const winner = preferred ? item : existing;
+    const other = preferred ? existing : item;
+    deduped.set(key, {
+      ...other,
+      ...winner,
+      dueAt: winner.dueAt || other.dueAt || null,
+      dueText: winner.dueText || other.dueText || null,
+      url: winner.url || other.url || null,
+      sourceText: winner.sourceText || other.sourceText || winner.title
+    });
   }
 
   console.log("Canvas per-course results:", JSON.stringify(courseResults));
