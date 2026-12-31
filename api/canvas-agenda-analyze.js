@@ -94,10 +94,14 @@ ${contentText}`;
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const providerCode = `GROQ_HTTP_${response.status}`;
+      const retryAfterSeconds = Number(response.headers.get("retry-after")) || 0;
+      const retryAfterMs = Math.min(60000, Math.max(0, retryAfterSeconds * 1000));
       console.error("Canvas agenda AI provider error:", response.status, clean(payload?.error?.message || "unknown", 300));
-      return res.status(502).json({
+      if (response.status === 429 && retryAfterSeconds) res.setHeader("Retry-After", String(retryAfterSeconds));
+      return res.status(response.status === 429 ? 429 : 502).json({
         error: "Canvas agenda AI provider request failed.",
-        code: providerCode
+        code: providerCode,
+        retryAfterMs
       });
     }
 
