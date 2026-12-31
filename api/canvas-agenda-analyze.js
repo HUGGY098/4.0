@@ -84,8 +84,9 @@ ${contentText}`;
         model: "openai/gpt-oss-120b",
         messages: [{ role: "user", content: instructions }],
         response_format: { type: "json_object" },
-        temperature: 0.1,
-        max_tokens: 2200
+        // Groq's GPT-OSS model requires its supported default temperature.
+        temperature: 1,
+        max_completion_tokens: 2200
       }),
       signal: AbortSignal.timeout(45_000)
     });
