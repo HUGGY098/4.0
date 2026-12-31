@@ -49,11 +49,11 @@ Rules:
 1. Do not invent homework. If a page has an agenda but no homework, return class_activity items only (or an empty array if there is no useful information).
 2. Do not turn every line into a separate item. Merge repeated labels and repeated agenda fragments; keep concise, actionable titles.
 3. Ignore course navigation, standards codes, generic course links, teacher boilerplate, and unrelated page furniture.
-4. Capture weekday labels when present. Preserve explicit dates. Only set dueAt to a full ISO date/time when the source clearly provides an unambiguous complete date. If timing is vague (e.g. "due BOC Friday", "next class", or a date without a year), put it in dueText and set dueAt to null.
+4. Capture weekday labels and explicit start and due dates. Return startAt for when an activity, assignment, or assessment becomes available or is scheduled to begin; return dueAt for its actual deadline. Only use a full ISO date/time when the source clearly provides an unambiguous complete date. If timing is vague (e.g. "due BOC Friday", "next class", or a date without a year), put it in dueText and set the date field to null.
 5. Never guess the year from the current date or infer that an old item is upcoming. Do not invent missing dates, deadlines, or requirements.
 6. Distinguish "study stems" (study_topic or task depending on the section) from an actual assignment. "Submit final project" is a task unless the page clearly identifies a formal assignment.
 7. Preserve the teacher's meaning and enough context to identify the work. If no useful information exists, return {"items":[]}.
-8. Each item must have kind, title, day, dueAt, dueText, section, sourceText, needsReview. Use null for unknown optional values. Keep titles short.
+8. Each item must have kind, title, day, startAt, dueAt, dueText, section, sourceText, needsReview. Use null for unknown optional values. Keep titles short.
 9. Do not output student names, account details, or other personal information.
 
 Course: ${courseName}
@@ -112,6 +112,7 @@ ${contentText}`;
         kind: allowedKinds.has(item?.kind) ? item.kind : null,
         title: clean(item?.title, 500),
         day: clean(item?.day, 60) || null,
+        startAt: validDate(item?.startAt),
         dueAt: validDate(item?.dueAt),
         dueText: clean(item?.dueText, 250) || null,
         section: clean(item?.section, 160) || null,
