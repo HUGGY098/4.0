@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 
 const BASE_URL = (process.env.FOUR_POINT_O_BASE_URL || "https://4-0-iota.vercel.app").replace(/\/$/, "");
 const WORKER_SECRET = process.env.OBSERVER_WORKER_SECRET || "";
@@ -18,7 +19,13 @@ async function apiJson(url, options = {}) {
     signal: AbortSignal.timeout(30_000)
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.code ? `${data.error || "4.0 API request failed"} [${data.code}]` : (data.error || `4.0 API returned ${response.status}`));
+  if (!response.ok) {
+    const error = new Error(data.code ? data.error + " [" + data.code + "]" : (data.error || "4.0 API returned " + response.status));
+    error.status = response.status;
+    error.code = data.code || "";
+    error.retryAfterMs = Number(data.retryAfterMs) || 0;
+    throw error;
+  }
   return data;
 }
 
@@ -522,7 +529,7 @@ async function extractAgendaItems(page, html, course) {
 }
 
 
-async function inspectAgendaPageWithAI(context, school, course, pageInfo, html) {
+async function inspectAgendaPageWithAI(context, school, course, pageInfo, html, seenContentHashes) {
   const extracted = await context.pages()[0].evaluate(({ html }) => {
     const doc = new DOMParser().parseFromString(html, "text/html");
     doc.querySelectorAll("script,style,noscript,nav,footer").forEach(node => node.remove());
@@ -563,18 +570,40 @@ async function inspectAgendaPageWithAI(context, school, course, pageInfo, html) 
     } catch { /* Ignore inaccessible or oversized embedded images. */ }
   }
 
-  if (!extracted.text && !images.length) return [];
-  const result = await apiJson(`${BASE_URL}/api/canvas-agenda-analyze`, {
-    method: "POST",
-    body: JSON.stringify({
-      courseName: course.name,
-      pageTitle: pageInfo.title || "",
-      sourceUrl: `${origin}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
-      contentText: extracted.text,
-      images
-    })
-  });
-  return Array.isArray(result.items) ? result.items : [];
+  if (!extracted.text && !images.length) return { items: [], duplicate: false };
+
+  const contentHash = createHash("sha256").update(extracted.text).digest("hex");
+  if (seenContentHashes.has(contentHash)) {
+    console.log("Canvas agenda duplicate page skipped:", JSON.stringify({ course: course.name, page: pageInfo.title }));
+    return { items: [], duplicate: true };
+  }
+  let result;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      result = await apiJson(`${BASE_URL}/api/canvas-agenda-analyze`, {
+        method: "POST",
+        body: JSON.stringify({
+          courseName: course.name,
+          pageTitle: pageInfo.title || "",
+          sourceUrl: `${origin}/courses/${course.id}/pages/${encodeURIComponent(pageInfo.url)}`,
+          contentText: extracted.text,
+          images
+        })
+      });
+      break;
+    } catch (error) {
+      if (error.code !== "GROQ_HTTP_429" || attempt === 3) throw error;
+      const waits = [2000, 5000, 12000];
+      const waitMs = Math.max(Number(error.retryAfterMs) || 0, waits[attempt]);
+      console.warn("Groq rate limit reached; retrying Canvas page:", JSON.stringify({
+        course: course.name, page: pageInfo.title, attempt: attempt + 1, waitMs
+      }));
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+    }
+  }
+  seenContentHashes.add(contentHash);
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  return { items: Array.isArray(result?.items) ? result.items : [], duplicate: false };
 }
 
 async function collectStudentData(context, page, school, student) {
@@ -629,6 +658,7 @@ async function collectStudentData(context, page, school, student) {
 
   const items = [];
   const courseResults = [];
+  const seenAgendaContentHashes = new Set();
   for (const course of uniqueCourses) {
     const stats = { course: course.name || `Canvas course ${course.id}`, courseId: course.id,
       assignments: 0, quizzes: 0, pageTasks: 0, studyTopics: 0, aiPages: 0, aiFailures: 0, status: "checked" };
@@ -769,8 +799,9 @@ async function collectStudentData(context, page, school, student) {
         }
 
         try {
-          const aiItems = await inspectAgendaPageWithAI(context, school, course, pageInfo, detail.body);
-          for (const raw of aiItems) {
+          const aiResult = await inspectAgendaPageWithAI(context, school, course, pageInfo, detail.body, seenAgendaContentHashes);
+          if (aiResult.duplicate) continue;
+          for (const raw of aiResult.items) {
             const kind = ["task", "study_topic", "class_activity", "assignment", "assessment"].includes(raw.kind)
               ? raw.kind : null;
             const title = String(raw.title || "").replace(/\s+/g, " ").trim().slice(0, 500);
